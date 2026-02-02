@@ -9,7 +9,9 @@ from structlog import get_logger
 
 from bff_service.api.middleware.auth import JWTAuthMiddleware
 from bff_service.api.routes.auth import router as auth_router
+from bff_service.api.routes.catalog import router as catalog_router
 from bff_service.api.routes.health import router as health_router
+from bff_service.api.routes.library import router as library_router
 from bff_service.config import get_settings
 from bff_service.db import init_db
 
@@ -78,7 +80,7 @@ def create_app() -> FastAPI:
     )
 
     # Add JWT authentication middleware
-    # Skips auth for health, docs, and auth endpoints
+    # Skips auth for health, docs, auth endpoints, and service health checks
     app.add_middleware(
         JWTAuthMiddleware,
         skip_paths=[
@@ -90,16 +92,16 @@ def create_app() -> FastAPI:
             "/api/v1/auth/register",
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
+            "/catalog/health",
+            "/library/health",
         ],
     )
 
     # Include routers
     app.include_router(health_router, tags=["Health"])
     app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
-
-    # TODO: Add more routers as we implement them
-    # app.include_router(catalog_router, prefix="/api/v1/catalog", tags=["Catalog"])
-    # app.include_router(library_router, prefix="/api/v1/library", tags=["Library"])
+    app.include_router(catalog_router, prefix="/api/v1", tags=["Catalog"])
+    app.include_router(library_router, prefix="/api/v1", tags=["Library"])
 
     return app
 
