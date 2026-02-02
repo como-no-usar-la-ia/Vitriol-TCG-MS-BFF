@@ -1,17 +1,20 @@
 """Pytest configuration and fixtures for BFF Service tests."""
 
 from collections.abc import AsyncGenerator, Generator
+import os
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
 
-from bff_service.main import create_app
+# Set testing flag before any imports
+os.environ["TESTING"] = "true"
 
 
 @pytest.fixture
 def app():
     """Create FastAPI app instance for testing."""
+    from bff_service.main import create_app
     return create_app()
 
 
