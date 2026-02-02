@@ -7,8 +7,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from structlog import get_logger
 
+from bff_service.api.middleware.auth import JWTAuthMiddleware
+from bff_service.api.routes.auth import router as auth_router
 from bff_service.api.routes.health import router as health_router
 from bff_service.config import get_settings
+from bff_service.db import init_db
 
 logger = get_logger(__name__)
 
@@ -22,13 +25,32 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
     logger.info(
         "Starting BFF API Gateway",
-        version="0.1.0",
+        version="0.0.1",
         port=settings.api_port,
         log_level=settings.log_level,
     )
-    # Startup: Initialize connections, etc.
+    # Startup: Initialize database connection
+    # Skip database initialization in testing mode
+    import os
+    is_testing = os.getenv("TESTING", "false").lower() == "true"
+
+    if not is_testing:
+        try:
+            await init_db()
+            logger.info("Database connection initialized")
+        except Exception as e:
+            logger.error("Failed to initialize database", error=str(e))
+            raise
+    else:
+        logger.info("Testing mode - skipping database initialization")
+
     yield
+
     # Shutdown: Clean up connections
+    if not is_testing:
+        from bff_service.db import close_db
+
+        await close_db()
     logger.info("Shutting down BFF API Gateway")
 
 
@@ -55,11 +77,27 @@ def create_app() -> FastAPI:
         allow_headers=settings.cors_allow_headers,
     )
 
+    # Add JWT authentication middleware
+    # Skips auth for health, docs, and auth endpoints
+    app.add_middleware(
+        JWTAuthMiddleware,
+        skip_paths=[
+            "/health",
+            "/metrics",
+            "/docs",
+            "/redoc",
+            "/openapi.json",
+            "/api/v1/auth/register",
+            "/api/v1/auth/login",
+            "/api/v1/auth/refresh",
+        ],
+    )
+
     # Include routers
     app.include_router(health_router, tags=["Health"])
+    app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
 
     # TODO: Add more routers as we implement them
-    # app.include_router(auth_router, prefix="/api/v1/auth", tags=["Auth"])
     # app.include_router(catalog_router, prefix="/api/v1/catalog", tags=["Catalog"])
     # app.include_router(library_router, prefix="/api/v1/library", tags=["Library"])
 
