@@ -1,0 +1,592 @@
+"""Library Service client.
+
+Provides HTTP client for communicating with the Library Service.
+Handles user library operations: items, locations, stats.
+"""
+
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+from pydantic import EmailStr
+from structlog import get_logger
+
+from bff_service.config import get_settings
+from bff_service.services.base_client import (
+    BaseServiceClient,
+    BadRequestError as ServiceBadRequestError,
+    NotFoundError as ServiceNotFoundError,
+)
+
+logger = get_logger(__name__)
+
+
+class LibraryServiceClient(BaseServiceClient):
+    """HTTP client for Library Service.
+
+    Provides methods for:
+    - Managing library items (CRUD)
+    - Managing library locations
+    - Getting library statistics
+    - Moving items between locations
+    """
+
+    def __init__(self) -> None:
+        """Initialize Library Service client."""
+        settings = get_settings()
+        super().__init__(
+            base_url=settings.library_service_url,
+            service_name="library",
+        )
+
+    # ========================================================================
+    # Library Items
+    # ========================================================================
+
+    async def list_items(
+        self,
+        page: int = 1,
+        limit: int = 50,
+        search: str | None = None,
+        condition: str | None = None,
+        is_foil: bool | None = None,
+        set_code: str | None = None,
+        colors: str | None = None,
+        min_price: float | None = None,
+        max_price: float | None = None,
+        location_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """List items in the user's library.
+
+        Args:
+            page: Page number (default: 1)
+            limit: Items per page (default: 50, max: 100)
+            search: Search by card name (optional)
+            condition: Filter by condition (mint, near_mint, etc.)
+            is_foil: Filter by foil status
+            set_code: Filter by set code (e.g., "dmu", "neo")
+            colors: Filter by color identity (comma-separated: "U,B" for UB)
+            min_price: Minimum price in USD
+            max_price: Maximum price in USD
+            location_id: Filter by location ID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Paginated list of items with metadata
+
+        Raises:
+            BadRequestError: Invalid request parameters
+            ServiceClientError: Other service errors
+        """
+        params: dict[str, Any] = {
+            "page": page,
+            "limit": min(limit, 100),
+        }
+
+        if search:
+            params["search"] = search
+        if condition:
+            params["condition"] = condition
+        if is_foil is not None:
+            params["is_foil"] = str(is_foil).lower()
+        if set_code:
+            params["set_code"] = set_code
+        if colors:
+            params["colors"] = colors
+        if min_price is not None:
+            params["min_price"] = str(min_price)
+        if max_price is not None:
+            params["max_price"] = str(max_price)
+        if location_id:
+            params["location_id"] = str(location_id)
+
+        logger.info(
+            "Listing library items",
+            page=page,
+            limit=limit,
+            search=search,
+            set_code=set_code,
+        )
+
+        return await self.get(
+            "/library",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+
+    async def get_item(
+        self,
+        item_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get a specific library item by ID.
+
+        Args:
+            item_id: Library item UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Library item data
+
+        Raises:
+            NotFoundError: Item not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/library/items/{item_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def add_item(
+        self,
+        catalog_card_id: str,
+        quantity: int,
+        condition: str = "near_mint",
+        language: str = "en",
+        is_foil: bool = False,
+        location_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Add a new card to the user's library.
+
+        Args:
+            catalog_card_id: Catalog card ID (e.g., Scryfall ID)
+            quantity: Number of copies
+            condition: Card condition (default: near_mint)
+            language: Card language (default: en)
+            is_foil: Whether card is foil
+            location_id: Optional location to place card in
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Created item data
+
+        Raises:
+            BadRequestError: Invalid request data
+            ServiceClientError: Other service errors
+        """
+        json_data = {
+            "catalog_card_id": catalog_card_id,
+            "quantity": quantity,
+            "condition": condition,
+            "language": language,
+            "is_foil": is_foil,
+        }
+
+        if location_id:
+            json_data["location_id"] = str(location_id)
+
+        logger.info(
+            "Adding item to library",
+            catalog_card_id=catalog_card_id,
+            quantity=quantity,
+        )
+
+        return await self.post(
+            "/library/items",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def update_item(
+        self,
+        item_id: UUID | str,
+        quantity: int | None = None,
+        condition: str | None = None,
+        language: str | None = None,
+        is_foil: bool | None = None,
+        location_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Update a library item.
+
+        Args:
+            item_id: Library item UUID
+            quantity: New quantity
+            condition: New condition
+            language: New language
+            is_foil: New foil status
+            location_id: New location (None to unlocate)
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Updated item data
+
+        Raises:
+            NotFoundError: Item not found
+            BadRequestError: Invalid request data
+            ServiceClientError: Other service errors
+        """
+        json_data: dict[str, Any] = {}
+
+        if quantity is not None:
+            json_data["quantity"] = quantity
+        if condition is not None:
+            json_data["condition"] = condition
+        if language is not None:
+            json_data["language"] = language
+        if is_foil is not None:
+            json_data["is_foil"] = is_foil
+        if location_id is not None:
+            json_data["location_id"] = str(location_id)
+
+        logger.info(
+            "Updating library item",
+            item_id=item_id,
+            updates=list(json_data.keys()),
+        )
+
+        return await self.put(
+            f"/library/items/{item_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def delete_item(
+        self,
+        item_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> None:
+        """Delete a library item.
+
+        Args:
+            item_id: Library item UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Raises:
+            NotFoundError: Item not found
+            ServiceClientError: Other service errors
+        """
+        logger.info("Deleting library item", item_id=item_id)
+
+        await self.delete(
+            f"/library/items/{item_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def move_item(
+        self,
+        item_id: UUID | str,
+        location_id: UUID | str | None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Move an item to a different location.
+
+        Args:
+            item_id: Library item UUID
+            location_id: New location ID (None to unlocate)
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Updated item data
+
+        Raises:
+            NotFoundError: Item or location not found
+            BadRequestError: Invalid request
+            ServiceClientError: Other service errors
+        """
+        json_data = {"location_id": str(location_id)} if location_id else {}
+
+        logger.info(
+            "Moving item to location",
+            item_id=item_id,
+            location_id=location_id,
+        )
+
+        return await self.put(
+            f"/library/items/{item_id}/location",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    # ========================================================================
+    # Library Locations
+    # ========================================================================
+
+    async def list_locations(
+        self,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List all locations in the user's library.
+
+        Args:
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            List of locations with item counts
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        result = await self.get(
+            "/library/locations",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+        return result if isinstance(result, list) else []
+
+    async def create_location(
+        self,
+        name: str,
+        location_type: str,
+        description: str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Create a new location.
+
+        Args:
+            name: Location name
+            location_type: Type (binder, box, sleeve, etc.)
+            description: Optional description
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Created location data
+
+        Raises:
+            BadRequestError: Invalid request data
+            ServiceClientError: Other service errors
+        """
+        json_data: dict[str, Any] = {
+            "name": name,
+            "location_type": location_type,
+        }
+
+        if description:
+            json_data["description"] = description
+
+        logger.info(
+            "Creating library location",
+            name=name,
+            location_type=location_type,
+        )
+
+        return await self.post(
+            "/library/locations",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def get_location(
+        self,
+        location_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get a specific location by ID.
+
+        Args:
+            location_id: Location UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Location data
+
+        Raises:
+            NotFoundError: Location not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/library/locations/{location_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def update_location(
+        self,
+        location_id: UUID | str,
+        name: str | None = None,
+        location_type: str | None = None,
+        description: str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Update a location.
+
+        Args:
+            location_id: Location UUID
+            name: New name
+            location_type: New type
+            description: New description
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Updated location data
+
+        Raises:
+            NotFoundError: Location not found
+            BadRequestError: Invalid request data
+            ServiceClientError: Other service errors
+        """
+        json_data: dict[str, Any] = {}
+
+        if name is not None:
+            json_data["name"] = name
+        if location_type is not None:
+            json_data["location_type"] = location_type
+        if description is not None:
+            json_data["description"] = description
+
+        logger.info(
+            "Updating library location",
+            location_id=location_id,
+            updates=list(json_data.keys()),
+        )
+
+        return await self.put(
+            f"/library/locations/{location_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def delete_location(
+        self,
+        location_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> None:
+        """Delete a location.
+
+        Args:
+            location_id: Location UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Raises:
+            NotFoundError: Location not found
+            BadRequestError: Location contains items
+            ServiceClientError: Other service errors
+        """
+        logger.info("Deleting library location", location_id=location_id)
+
+        await self.delete(
+            f"/library/locations/{location_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def get_location_items(
+        self,
+        location_id: UUID | str,
+        page: int = 1,
+        limit: int = 50,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get items in a specific location.
+
+        Args:
+            location_id: Location UUID
+            page: Page number
+            limit: Items per page
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Paginated list of items in location
+
+        Raises:
+            NotFoundError: Location not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/library/locations/{location_id}/items",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params={"page": page, "limit": min(limit, 100)},
+        )
+
+    async def get_location_stats(
+        self,
+        location_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get statistics for a specific location.
+
+        Args:
+            location_id: Location UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Location statistics
+
+        Raises:
+            NotFoundError: Location not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/library/locations/{location_id}/stats",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    # ========================================================================
+    # Library Statistics
+    # ========================================================================
+
+    async def get_stats(
+        self,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get overall library statistics.
+
+        Args:
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Library statistics (total_items, total_cards, foil_items, etc.)
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        return await self.get(
+            "/library/stats",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def health_check(self) -> dict[str, Any]:
+        """Check Library Service health.
+
+        Returns:
+            Health status
+
+        Raises:
+            ServiceUnavailableError: Service is down
+        """
+        return await self.get("/library/health")
+
+
+__all__ = ["LibraryServiceClient"]

@@ -1,5 +1,6 @@
 """Service clients for communicating with downstream services."""
 
+# Auth Service
 from bff_service.services.auth_service import (
     AuthService,
     AuthError,
@@ -11,11 +12,29 @@ from bff_service.services.auth_service import (
     UserInactiveError,
 )
 
-# TODO: Add service clients as we implement them
-# from bff_service.services.catalog_client import CatalogClient
-# from bff_service.services.library_client import LibraryClient
+# Base Client
+from bff_service.services.base_client import (
+    BaseServiceClient,
+    ConflictError,
+    ForbiddenError,
+    InternalServiceError,
+    NotFoundError as ServiceNotFoundError,
+    BadRequestError as ServiceBadRequestError,
+    ServiceClientError,
+    ServiceTimeoutError,
+    ServiceUnavailableError,
+    UnauthorizedError as ServiceUnauthorizedError,
+    UnprocessableEntityError,
+)
+
+# Catalog Service Client
+from bff_service.services.catalog_client import CatalogServiceClient
+
+# Library Service Client
+from bff_service.services.library_client import LibraryServiceClient
 
 __all__ = [
+    # Auth Service
     "AuthService",
     "AuthError",
     "AuditEvent",
@@ -24,4 +43,19 @@ __all__ = [
     "TokenRevokedError",
     "UserAlreadyExistsError",
     "UserInactiveError",
+    # Base Client
+    "BaseServiceClient",
+    "ServiceClientError",
+    "ServiceUnavailableError",
+    "ServiceTimeoutError",
+    "ServiceBadRequestError",
+    "ServiceNotFoundError",
+    "ServiceUnauthorizedError",
+    "ForbiddenError",
+    "ConflictError",
+    "UnprocessableEntityError",
+    "InternalServiceError",
+    # Service Clients
+    "CatalogServiceClient",
+    "LibraryServiceClient",
 ]
