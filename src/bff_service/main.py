@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from structlog import get_logger
 
 from bff_service.api.middleware.auth import JWTAuthMiddleware
+from bff_service.api.middleware.rate_limit import RateLimitMiddleware
 from bff_service.api.routes.auth import router as auth_router
 from bff_service.api.routes.catalog import router as catalog_router
 from bff_service.api.routes.health import router as health_router
@@ -78,6 +79,11 @@ def create_app() -> FastAPI:
         allow_methods=settings.cors_allow_methods,
         allow_headers=settings.cors_allow_headers,
     )
+
+    # Add rate limiting middleware (before auth to limit all requests)
+    # Skips health, docs, and public endpoints
+    if settings.rate_limit_enabled:
+        app.add_middleware(RateLimitMiddleware)
 
     # Add JWT authentication middleware
     # Skips auth for health, docs, auth endpoints, and service health checks
