@@ -6,10 +6,10 @@ Backend For Frontend (BFF) API Gateway for the Multi-TCG Card Collection Managem
 
 The BFF API Gateway provides a single entry point for all client applications, handling:
 
-- **Authentication & Authorization** (JWT) - Phase 2
-- **Request Routing** to downstream services (Catalog, Library, Search)
-- **Rate Limiting** - Phase 5
-- **Response Aggregation** - Phase 6
+- **Authentication & Authorization** (JWT) - ✅ Complete
+- **Request Routing** to downstream services (Catalog, Library) - ✅ Complete
+- **Rate Limiting** (Redis/In-Memory) - ✅ Complete
+- **Caching** (Redis/In-Memory) - ✅ Complete
 - **CORS** handling
 - **API Versioning**
 
@@ -74,6 +74,11 @@ Key configuration options:
 | `BFF_JWT_SECRET_KEY` | (change!) | Secret for JWT signing |
 | `BFF_CATALOG_SERVICE_URL` | http://localhost:8001 | Catalog service URL |
 | `BFF_LIBRARY_SERVICE_URL` | http://localhost:8002 | Library service URL |
+| `BFF_RATE_LIMIT_ENABLED` | false | Enable rate limiting |
+| `BFF_RATE_LIMIT_REDIS_URL` | redis://localhost:6379/0 | Redis for rate limiting |
+| `BFF_RATE_LIMIT_PER_IP` | 10 | Requests per IP per second |
+| `BFF_RATE_LIMIT_PER_USER` | 100 | Requests per user per minute |
+| `BFF_RATE_LIMIT_PER_TENANT` | 1000 | Requests per tenant per hour |
 
 ## Usage
 
@@ -119,6 +124,30 @@ Once the server is running:
 - **ReDoc**: http://localhost:8000/redoc
 - **OpenAPI Schema**: http://localhost:8000/openapi.json
 
+### Authentication
+
+See `docs/02_AUTHENTICATION.md` for complete authentication documentation including:
+
+- User registration and login
+- JWT access tokens and refresh tokens
+- Token rotation and revocation
+- Password management
+- Audit logging
+
+**Quick Example:**
+
+```bash
+# Register a new user
+curl -X POST http://localhost:8000/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"__REDACTADO_PASSWORD__","full_name":"John Doe"}'
+
+# Login
+curl -X POST http://localhost:8000/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"__REDACTADO_PASSWORD__"}'
+```
+
 ## Development
 
 ### Run Tests
@@ -155,19 +184,44 @@ bff/
 │   ├── api/
 │   │   ├── routes/          # API route handlers
 │   │   │   ├── health.py    # Health check endpoints ✅
-│   │   │   ├── auth.py      # Authentication (Phase 2)
-│   │   │   ├── catalog.py   # Catalog proxy (Phase 4)
-│   │   │   └── library.py   # Library proxy (Phase 4)
-│   │   └── middleware/      # Middleware (auth, rate limit)
-│   ├── services/            # Service clients
-│   │   ├── catalog_client.py
-│   │   └── library_client.py
+│   │   │   ├── auth.py      # Authentication endpoints ✅
+│   │   │   ├── catalog.py   # Catalog proxy routes ✅
+│   │   │   └── library.py   # Library proxy routes ✅
+│   │   ├── middleware/      # Middleware
+│   │   │   ├── auth.py      # JWT auth middleware ✅
+│   │   │   ├── rate_limit.py # Rate limiting middleware ✅
+│   │   │   └── cache.py     # Cache service/backends ✅
+│   │   └── dependencies.py  # FastAPI dependencies ✅
+│   ├── db/                  # Database models
+│   │   ├── models.py        # SQLAlchemy models ✅
+│   │   └── session.py       # DB session management ✅
+│   ├── security/            # Security services
+│   │   ├── jwt.py           # JWT service ✅
+│   │   └── password.py      # Password hashing (bcrypt) ✅
+│   ├── services/            # Business logic
+│   │   ├── auth_service.py  # Auth service ✅
+│   │   ├── base_client.py   # Base HTTP client ✅
+│   │   ├── catalog_client.py # Catalog service client ✅
+│   │   └── library_client.py # Library service client ✅
 │   ├── config.py            # Configuration ✅
 │   ├── cli.py               # CLI commands ✅
 │   └── main.py              # FastAPI app ✅
 ├── tests/
 │   ├── conftest.py          # Test fixtures ✅
-│   └── test_health.py       # Health tests ✅
+│   ├── test_health.py       # Health tests ✅
+│   ├── test_auth_api.py     # Auth API tests ✅
+│   ├── test_base_client.py  # Base client tests ✅
+│   ├── test_catalog_client.py # Catalog client tests ✅
+│   ├── test_catalog_proxy.py # Catalog proxy tests ✅
+│   ├── test_library_client.py # Library client tests ✅
+│   ├── test_library_proxy.py # Library proxy tests ✅
+│   ├── test_rate_limit.py   # Rate limiting tests ✅
+│   └── test_cache.py        # Cache tests ✅
+├── docs/                    # Documentation
+│   ├── 02_AUTHENTICATION.md # Auth guide ✅
+│   ├── 03_PHASE_4_PROXY_ROUTES.md # Proxy routes docs ✅
+│   ├── 04_RATE_LIMITING.md  # Rate limiting guide ✅
+│   └── 05_CACHING.md        # Caching guide ✅
 ├── pyproject.toml           # Project config ✅
 ├── .env.example             # Environment template ✅
 └── README.md                # This file ✅
@@ -176,11 +230,13 @@ bff/
 ## Implementation Phases
 
 - ✅ **Phase 1**: Foundation - Project structure, health endpoints
-- ⏳ **Phase 2**: Authentication - JWT, login, token refresh
-- ⏳ **Phase 3**: Service Clients - HTTP clients for downstream services
-- ⏳ **Phase 4**: Proxy Routes - Proxy endpoints for Catalog and Library
-- ⏳ **Phase 5**: Rate Limiting - Redis-based rate limiting
-- ⏳ **Phase 6**: Aggregated Endpoints - Combine data from multiple services
+- ✅ **Phase 2**: Authentication - JWT, login, token refresh
+- ✅ **Phase 3**: Service Clients - HTTP clients for downstream services
+- ✅ **Phase 4**: Proxy Routes - Proxy endpoints for Catalog and Library
+- ✅ **Phase 5**: Rate Limiting - Redis/in-memory rate limiting
+- ✅ **Phase 6**: Caching - Redis/in-memory caching layer
+- ⏳ **Phase 7**: Aggregated Endpoints - Combine data from multiple services
+- ⏳ **Phase 8**: WebSocket Support - Real-time updates
 
 ## Dependencies
 
@@ -190,7 +246,9 @@ bff/
 - **mtcg-common** - Shared configuration
 - **mtcg-nats-common** - Shared NATS client
 - **PyJWT** - JWT handling
-- **Redis** - Rate limiting and cache
+- **bcrypt** - Password hashing (5.0.0)
+- **SQLAlchemy** - Async ORM
+- **asyncpg** - Async PostgreSQL driver
 
 ## License
 
