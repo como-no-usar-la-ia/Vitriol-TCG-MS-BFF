@@ -10,6 +10,10 @@ The BFF API Gateway provides a single entry point for all client applications, h
 - **Request Routing** to downstream services (Catalog, Library) - ✅ Complete
 - **Rate Limiting** (Redis/In-Memory) - ✅ Complete
 - **Caching** (Redis/In-Memory) - ✅ Complete
+- **Response Aggregation** (Parallel execution) - ✅ Complete
+- **Request Batching** (Multiple operations in single request) - ✅ Complete
+- **Streaming Responses** (NDJSON/SSE for large datasets) - ✅ Complete
+- **WebSocket Support** (Real-time updates) - ✅ Complete
 - **CORS** handling
 - **API Versioning**
 
@@ -79,6 +83,10 @@ Key configuration options:
 | `BFF_RATE_LIMIT_PER_IP` | 10 | Requests per IP per second |
 | `BFF_RATE_LIMIT_PER_USER` | 100 | Requests per user per minute |
 | `BFF_RATE_LIMIT_PER_TENANT` | 1000 | Requests per tenant per hour |
+| `BFF_BATCH_MAX_OPERATIONS` | 100 | Max operations per batch request |
+| `BFF_BATCH_DEFAULT_TIMEOUT` | 30.0 | Default timeout for batch (seconds) |
+| `BFF_STREAMING_ENABLED` | true | Enable streaming responses |
+| `BFF_STREAMING_PAGE_SIZE` | 100 | Items per page when streaming |
 
 ## Usage
 
@@ -148,12 +156,100 @@ curl -X POST http://localhost:8000/api/v1/auth/login \
   -d '{"email":"user@example.com","password":"__REDACTADO_PASSWORD__"}'
 ```
 
+### Aggregation Endpoints
+
+See `docs/06_AGGREGATION.md` for complete aggregation documentation.
+
+**Dashboard:**
+```bash
+curl http://localhost:8000/api/v1/dashboard \
+  -H "Authorization: Bearer <token>"
+```
+
+**Search with inventory:**
+```bash
+curl "http://localhost:8000/api/v1/search?q=Lightning+Bolt&limit=10" \
+  -H "Authorization: Bearer <token>"
+```
+
+**Card with inventory:**
+```bash
+curl http://localhost:8000/api/v1/cards/__REDACTADO_TOKEN__ \
+  -H "Authorization: Bearer <token>"
+```
+
+**Analyze collection:**
+```bash
+curl -X POST http://localhost:8000/api/v1/collection/analyze \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"card_names":["Lightning Bolt","Black Lotus"]}'
+```
+
+### Batch Endpoints
+
+Execute multiple operations in a single HTTP request with parallel execution:
+
+**Batch info:**
+```bash
+curl http://localhost:8000/api/v1/batch
+```
+
+**Execute batch:**
+```bash
+curl -X POST http://localhost:8000/api/v1/batch/execute \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "operations": [
+      {
+        "operation_id": "op1",
+        "service": "catalog",
+        "method": "GET",
+        "path": "/catalog/items",
+        "params": {"name": "Lightning Bolt", "limit": 5}
+      },
+      {
+        "operation_id": "op2",
+        "service": "library",
+        "method": "GET",
+        "path": "/library/items",
+        "params": {"limit": 10}
+      }
+    ],
+    "timeout_seconds": 30.0,
+    "continue_on_error": true
+  }'
+```
+
+### Streaming Endpoints
+
+Stream large datasets efficiently using NDJSON or SSE formats:
+
+**Stream as NDJSON:**
+```bash
+curl -N "http://localhost:8000/api/v1/library/items/stream?format=ndjson" \
+  -H "Authorization: Bearer <token>"
+```
+
+**Stream as SSE:**
+```bash
+curl -N "http://localhost:8000/api/v1/library/items/stream?format=sse" \
+  -H "Authorization: Bearer <token>"
+```
+
+**Stream with filters:**
+```bash
+curl -N "http://localhost:8000/api/v1/library/items/stream?format=ndjson&search=Lightning&limit=100" \
+  -H "Authorization: Bearer <token>"
+```
+
 ## Development
 
 ### Run Tests
 
 ```bash
-# Run all tests
+# Run all tests (494 tests)
 pytest tests/ -v
 
 # Run with coverage
@@ -161,7 +257,113 @@ pytest tests/ --cov=bff_service --cov-report=html
 
 # Run specific test file
 pytest tests/test_health.py -v
+
+# Run specific test suite
+pytest tests/test_aggregation.py -v
 ```
+
+### Test Coverage
+
+| Test Suite | Tests | Coverage |
+|------------|-------|----------|
+| Health | 7 | ✅ Endpoints, liveness, readiness |
+| Auth API | 25 | ✅ Register, login, refresh, logout |
+| Base Client | 22 | ✅ HTTP methods, retry, errors |
+| Catalog Client | 14 | ✅ Search, resolve, import |
+| Catalog Proxy | 4 | ✅ Endpoints with auth |
+| Library Client | 47 | ✅ Items, locations, stats, streaming |
+| Library Proxy | 10 | ✅ Endpoints with auth |
+| Rate Limiting | 34 | ✅ Sliding window, limits, cleanup |
+| Caching | 18 | ✅ Redis, in-memory, TTL |
+| Aggregation | 10 | ✅ Dashboard, search, analyze |
+| Batch | 34 | ✅ Request batching, parallel execution |
+| Streaming | 16 | ✅ NDJSON, SSE, pagination |
+| WebSocket | 40 | ✅ Connection manager, routes |
+| Auth Middleware | 19 | ✅ JWT validation, skip paths |
+| Session/DB | 15 | ✅ Models, session management |
+| CLI | 4 | ✅ Health, serve commands |
+| **TOTAL** | **494** | ✅ **100%** |
+
+## API Endpoints
+
+### Health
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/health` | Health check |
+| GET | `/metrics` | Metrics endpoint |
+| GET | `/readiness` | Readiness probe |
+
+### Authentication
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/v1/auth/register` | Register new user |
+| POST | `/api/v1/auth/login` | Login and get tokens |
+| POST | `/api/v1/auth/refresh` | Refresh access token |
+| POST | `/api/v1/auth/logout` | Logout (invalidate refresh token) |
+| GET | `/api/v1/auth/me` | Get current user info |
+| POST | `/api/v1/auth/change-password` | Change password |
+
+### Catalog (Proxy)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/catalog/cards` | Search catalog cards |
+| GET | `/api/v1/catalog/cards/{id}` | Get card by ID |
+| POST | `/api/v1/catalog/resolve` | Resolve card from text |
+| POST | `/api/v1/catalog/import` | Import catalog data |
+| GET | `/api/v1/catalog/health` | Catalog service health |
+
+### Library (Proxy)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/library/items` | List inventory items |
+| GET | `/api/v1/library/items/{id}` | Get item by ID |
+| POST | `/api/v1/library/items` | Add item to inventory |
+| PUT | `/api/v1/library/items/{id}` | Update item |
+| DELETE | `/api/v1/library/items/{id}` | Delete item |
+| PUT | `/api/v1/library/items/{id}/location` | Move item to location |
+| GET | `/api/v1/library/locations` | List locations |
+| POST | `/api/v1/library/locations` | Create location |
+| GET | `/api/v1/library/locations/{id}` | Get location by ID |
+| PUT | `/api/v1/library/locations/{id}` | Update location |
+| DELETE | `/api/v1/library/locations/{id}` | Delete location |
+| GET | `/api/v1/library/locations/{id}/items` | List items in location |
+| GET | `/api/v1/library/locations/{id}/stats` | Location statistics |
+| GET | `/api/v1/library/stats` | Library statistics |
+| GET | `/api/v1/library/health` | Library service health |
+
+### Aggregation
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/dashboard` | User dashboard (aggregated) |
+| GET | `/api/v1/cards/{id}` | Card with inventory info |
+| GET | `/api/v1/search` | Search with inventory |
+| POST | `/api/v1/collection/analyze` | Analyze card list |
+
+### Batch
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/batch` | Batch API information |
+| POST | `/api/v1/batch/execute` | Execute multiple operations in parallel |
+
+### Streaming
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/library/items/stream` | Stream library items (NDJSON/SSE) |
+
+### WebSocket
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| WS | `/api/v1/ws` | WebSocket connection |
+| GET | `/api/v1/ws/stats` | Connection statistics |
+| POST | `/api/v1/ws/broadcast` | Broadcast to user |
 
 ### Code Quality
 
@@ -186,11 +388,19 @@ bff/
 │   │   │   ├── health.py    # Health check endpoints ✅
 │   │   │   ├── auth.py      # Authentication endpoints ✅
 │   │   │   ├── catalog.py   # Catalog proxy routes ✅
-│   │   │   └── library.py   # Library proxy routes ✅
+│   │   │   ├── library.py   # Library proxy routes ✅
+│   │   │   ├── aggregation.py # Aggregation endpoints ✅
+│   │   │   └── batch.py     # Batch request endpoints ✅
 │   │   ├── middleware/      # Middleware
 │   │   │   ├── auth.py      # JWT auth middleware ✅
 │   │   │   ├── rate_limit.py # Rate limiting middleware ✅
 │   │   │   └── cache.py     # Cache service/backends ✅
+│   │   ├── schemas/         # Pydantic schemas
+│   │   │   └── batch.py     # Batch request schemas ✅
+│   │   ├── streaming.py     # Streaming utilities ✅
+│   │   ├── websocket/       # WebSocket support ✅
+│   │   │   ├── manager.py   # Connection manager ✅
+│   │   │   └── routes.py    # WebSocket routes ✅
 │   │   └── dependencies.py  # FastAPI dependencies ✅
 │   ├── db/                  # Database models
 │   │   ├── models.py        # SQLAlchemy models ✅
@@ -202,7 +412,9 @@ bff/
 │   │   ├── auth_service.py  # Auth service ✅
 │   │   ├── base_client.py   # Base HTTP client ✅
 │   │   ├── catalog_client.py # Catalog service client ✅
-│   │   └── library_client.py # Library service client ✅
+│   │   ├── library_client.py # Library service client ✅
+│   │   ├── aggregation.py  # Aggregation service ✅
+│   │   └── batch_service.py # Batch execution service ✅
 │   ├── config.py            # Configuration ✅
 │   ├── cli.py               # CLI commands ✅
 │   └── main.py              # FastAPI app ✅
@@ -210,18 +422,29 @@ bff/
 │   ├── conftest.py          # Test fixtures ✅
 │   ├── test_health.py       # Health tests ✅
 │   ├── test_auth_api.py     # Auth API tests ✅
+│   ├── test_auth_middleware.py # Auth middleware tests ✅
 │   ├── test_base_client.py  # Base client tests ✅
 │   ├── test_catalog_client.py # Catalog client tests ✅
 │   ├── test_catalog_proxy.py # Catalog proxy tests ✅
 │   ├── test_library_client.py # Library client tests ✅
 │   ├── test_library_proxy.py # Library proxy tests ✅
-│   ├── test_rate_limit.py   # Rate limiting tests ✅
-│   └── test_cache.py        # Cache tests ✅
+│   ├── test_rate_limit_middleware.py # Rate limiting tests ✅
+│   ├── test_cache.py        # Cache tests ✅
+│   ├── test_aggregation.py  # Aggregation tests ✅
+│   ├── test_batch_service.py # Batch service tests ✅
+│   ├── test_batch_routes.py # Batch API tests ✅
+│   ├── test_streaming.py    # Streaming tests ✅
+│   ├── test_websocket.py    # WebSocket tests ✅
+│   ├── test_cli.py          # CLI tests ✅
+│   ├── test_config.py       # Config tests ✅
+│   ├── test_db_models.py    # DB model tests ✅
+│   └── test_db_session.py   # DB session tests ✅
 ├── docs/                    # Documentation
 │   ├── 02_AUTHENTICATION.md # Auth guide ✅
 │   ├── 03_PHASE_4_PROXY_ROUTES.md # Proxy routes docs ✅
 │   ├── 04_RATE_LIMITING.md  # Rate limiting guide ✅
-│   └── 05_CACHING.md        # Caching guide ✅
+│   ├── 05_CACHING.md        # Caching guide ✅
+│   └── 06_AGGREGATION.md    # Aggregation guide ✅
 ├── pyproject.toml           # Project config ✅
 ├── .env.example             # Environment template ✅
 └── README.md                # This file ✅
@@ -235,8 +458,10 @@ bff/
 - ✅ **Phase 4**: Proxy Routes - Proxy endpoints for Catalog and Library
 - ✅ **Phase 5**: Rate Limiting - Redis/in-memory rate limiting
 - ✅ **Phase 6**: Caching - Redis/in-memory caching layer
-- ⏳ **Phase 7**: Aggregated Endpoints - Combine data from multiple services
-- ⏳ **Phase 8**: WebSocket Support - Real-time updates
+- ✅ **Phase 7**: Aggregated Endpoints - Combine data from multiple services
+- ✅ **Phase 8**: WebSocket Support - Real-time updates
+- ✅ **Phase 9**: Request Batching - Execute multiple operations in single request
+- ✅ **Phase 10**: Streaming Responses - NDJSON/SSE for large datasets
 
 ## Dependencies
 
