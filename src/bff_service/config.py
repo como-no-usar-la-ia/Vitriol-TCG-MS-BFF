@@ -23,6 +23,9 @@ class Settings(BaseServiceSettings):
         extra="ignore",
     )
 
+    # Database - override with async driver (required for SQLAlchemy async)
+    database_url: str = "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
+
     # API override
     api_port: int = 8000
     api_workers: int = 1
@@ -87,6 +90,32 @@ class Settings(BaseServiceSettings):
     # Logging
     log_format: Literal["json", "text"] = "json"
     log_level: str = "INFO"
+
+    # Batch settings
+    batch_max_operations: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+        description="Max operations per batch request",
+    )
+    batch_default_timeout_seconds: float = Field(
+        default=30.0,
+        ge=1,
+        le=300,
+        description="Default timeout for batch operations",
+    )
+
+    # Streaming settings
+    streaming_enabled: bool = Field(
+        default=True,
+        description="Enable streaming responses",
+    )
+    streaming_page_size: int = Field(
+        default=100,
+        ge=10,
+        le=1000,
+        description="Items per page when streaming",
+    )
 
     def get_nats_client_id(self) -> str:
         """Get NATS client ID, generating if not set."""

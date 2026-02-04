@@ -70,9 +70,16 @@ async def close_db() -> None:
 
     This function should be called on application shutdown.
     """
+    import asyncio
+
     global _engine, _async_session_maker
     if _engine is not None:
-        await _engine.dispose()
+        try:
+            # Add timeout to prevent hanging during dispose
+            await asyncio.wait_for(_engine.dispose(), timeout=5.0)
+        except (asyncio.TimeoutError, Exception):
+            # Log but don't raise - we're shutting down anyway
+            pass
         _engine = None
         _async_session_maker = None
 

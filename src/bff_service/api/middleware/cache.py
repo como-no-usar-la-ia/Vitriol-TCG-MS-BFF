@@ -151,11 +151,37 @@ class RedisCacheBackend(CacheBackend):
 
 
 class MemoryCacheBackend(CacheBackend):
-    """In-memory cache backend for testing and development."""
+    """In-memory cache backend for testing and development.
 
-    def __init__(self) -> None:
-        """Initialize in-memory cache."""
+    Features:
+    - TTL-based expiration
+    - Size limit with LRU eviction (default: 1000 entries)
+    - Automatic cleanup of expired entries on access
+    """
+
+    def __init__(self, max_size: int = 1000) -> None:
+        """Initialize in-memory cache.
+
+        Args:
+            max_size: Maximum number of cache entries (LRU eviction when exceeded)
+        """
         self._cache: dict[str, tuple[bytes, datetime | None]] = {}
+        self._max_size = max_size
+        self._access_order: list[str] = []  # Track access order for LRU
+
+    def _evict_if_needed(self) -> None:
+        """Evict oldest entries if cache exceeds max size."""
+        while len(self._cache) > self._max_size:
+            # Remove oldest entry (LRU)
+            if self._access_order:
+                oldest_key = self._access_order.pop(0)
+                self._cache.pop(oldest_key, None)
+
+    def _track_access(self, key: str) -> None:
+        """Track key access for LRU eviction."""
+        if key in self._access_order:
+            self._access_order.remove(key)
+        self._access_order.append(key)
 
     async def get(self, key: str) -> bytes | None:
         """Get value from cache.
@@ -174,8 +200,12 @@ class MemoryCacheBackend(CacheBackend):
         # Check if expired
         if expiry and datetime.now(UTC) > expiry:
             del self._cache[key]
+            if key in self._access_order:
+                self._access_order.remove(key)
             return None
 
+        # Track access for LRU
+        self._track_access(key)
         return value
 
     async def set(
@@ -194,6 +224,10 @@ class MemoryCacheBackend(CacheBackend):
 
         self._cache[key] = (value, expiry)
 
+        # Track access and evict if needed
+        self._track_access(key)
+        self._evict_if_needed()
+
     async def delete(self, key: str) -> None:
         """Delete value from cache.
 
@@ -201,14 +235,41 @@ class MemoryCacheBackend(CacheBackend):
             key: Cache key
         """
         self._cache.pop(key, None)
+        if key in self._access_order:
+            self._access_order.remove(key)
 
     async def clear(self) -> None:
         """Clear all cached values."""
         self._cache.clear()
+        self._access_order.clear()
+
+    async def cleanup_expired(self) -> int:
+        """Clean up expired entries.
+
+        This is a maintenance operation that can be called periodically
+        to remove expired entries that haven't been accessed.
+
+        Returns:
+            Number of entries removed
+        """
+        now = datetime.now(UTC)
+        expired_keys = [
+            key for key, (_, expiry) in self._cache.items()
+            if expiry and now > expiry
+        ]
+
+        for key in expired_keys:
+            self._cache.pop(key, None)
+            if key in self._access_order:
+                self._access_order.remove(key)
+
+        return len(expired_keys)
 
     async def close(self) -> None:
         """Close cache (no-op for in-memory)."""
-        pass
+        # Clear all data on close
+        self._cache.clear()
+        self._access_order.clear()
 
 
 class CacheService:

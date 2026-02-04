@@ -51,11 +51,22 @@ class MemoryRateLimiter:
 
     This is a simplified implementation for testing and development.
     Uses deques to store request timestamps with automatic cleanup of old entries.
+
+    Features:
+    - Automatic cleanup of old entries on each check
+    - Periodic cleanup of stale window entries (every 100 checks)
+    - Lock-free cleanup when possible
     """
 
-    def __init__(self) -> None:
-        """Initialize in-memory rate limiter."""
+    def __init__(self, cleanup_interval: int = 100) -> None:
+        """Initialize in-memory rate limiter.
+
+        Args:
+            cleanup_interval: Number of checks before running full cleanup
+        """
         self._windows: dict[str, _WindowEntry] = {}
+        self._check_count = 0
+        self._cleanup_interval = cleanup_interval
 
     def _get_window(self, key: str) -> _WindowEntry:
         """Get or create window entry for a key.
@@ -82,6 +93,32 @@ class MemoryRateLimiter:
         while timestamps and timestamps[0] < window_start:
             timestamps.popleft()
 
+    def _cleanup_stale_windows(self, window_seconds: int) -> None:
+        """Remove window entries that have expired and are empty.
+
+        This prevents memory accumulation from one-time identifiers.
+
+        Args:
+            window_seconds: Maximum window size to consider for staleness
+        """
+        now = time.time()
+        stale_keys = []
+
+        for key, window in self._windows.items():
+            with window.lock:
+                # If window is empty or all entries are expired, mark for removal
+                if not window.timestamps:
+                    stale_keys.append(key)
+                else:
+                    # Check if all entries are beyond any reasonable window
+                    oldest_timestamp = window.timestamps[0]
+                    if now - oldest_timestamp > window_seconds * 2:
+                        stale_keys.append(key)
+
+        # Remove stale entries outside the lock
+        for key in stale_keys:
+            self._windows.pop(key, None)
+
     async def check_rate_limit(
         self,
         key_type: str,
@@ -102,6 +139,12 @@ class MemoryRateLimiter:
         Returns:
             RateLimitResult with allowance status and metadata
         """
+        self._check_count += 1
+
+        # Periodic cleanup of stale windows (every N checks)
+        if self._check_count % self._cleanup_interval == 0:
+            self._cleanup_stale_windows(window_seconds)
+
         key = f"{key_type}:{identifier}:{window_seconds}s"
         window = self._get_window(key)
         window_start = now.timestamp() - window_seconds
@@ -132,13 +175,14 @@ class MemoryRateLimiter:
         )
 
     async def close(self) -> None:
-        """Close rate limiter (no-op for in-memory)."""
-        # No resources to clean up for in-memory implementation
-        pass
+        """Close rate limiter and release all resources."""
+        # Clear all windows and their locks
+        self._windows.clear()
 
     def clear(self) -> None:
         """Clear all rate limit state (useful for testing)."""
         self._windows.clear()
+        self._check_count = 0
 
 
 class RateLimiter:

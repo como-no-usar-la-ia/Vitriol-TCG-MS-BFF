@@ -4,7 +4,7 @@ Provides HTTP client for communicating with the Library Service.
 Handles user library operations: items, locations, stats.
 """
 
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -587,6 +587,81 @@ class LibraryServiceClient(BaseServiceClient):
             ServiceUnavailableError: Service is down
         """
         return await self.get("/library/health")
+
+    # ========================================================================
+    # Streaming Support
+    # ========================================================================
+
+    async def stream_items(
+        self,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        page_size: int = 100,
+        **filters,
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Stream library items across all pages.
+
+        This method automatically handles pagination, yielding items
+        as they are fetched from each page. This is useful for exporting
+        large datasets without loading everything into memory.
+
+        Args:
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+            page_size: Number of items per page (default: 100, max: 100)
+            **filters: Additional filters (search, condition, is_foil, etc.)
+
+        Yields:
+            Individual library items as dictionaries
+
+        Raises:
+            BadRequestError: Invalid request parameters
+            ServiceClientError: Other service errors
+
+        Example:
+            ```python
+            async for item in library_client.stream_items(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                search="Lightning",
+                page_size=50,
+            ):
+                print(item["card_name"], item["quantity"])
+            ```
+        """
+        page = 1
+        items_yielded = 0
+
+        while True:
+            # Fetch next page
+            page_data = await self.list_items(
+                page=page,
+                limit=min(page_size, 100),
+                tenant_id=tenant_id,
+                user_id=user_id,
+                **filters,
+            )
+
+            # Extract items from response
+            items = page_data.get("items", [])
+            if not items:
+                break
+
+            # Yield each item
+            for item in items:
+                yield item
+                items_yielded += 1
+
+            # Check if we've fetched all items
+            total = page_data.get("total")
+            if total is not None and items_yielded >= total:
+                break
+
+            # If we got fewer items than page_size, we're done
+            if len(items) < page_size:
+                break
+
+            page += 1
 
 
 __all__ = ["LibraryServiceClient"]
