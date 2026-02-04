@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -26,7 +27,7 @@ from bff_service.db.models import Base, AuthAuditLog, AuthRefreshToken, AuthUser
 # Database session-scoped fixtures
 # ================================================================================
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session")
 async def setup_test_database():
     """Set up test database tables once per session."""
     engine = create_async_engine(
@@ -48,7 +49,7 @@ async def setup_test_database():
     await engine.dispose()
 
 
-@pytest.fixture(scope="function")
+@pytest_asyncio.fixture(scope="function")
 async def db_session(setup_test_database) -> AsyncGenerator[AsyncSession, None]:
     """Create a fresh database session for each test."""
     # Create engine for this test
@@ -82,8 +83,8 @@ async def db_session(setup_test_database) -> AsyncGenerator[AsyncSession, None]:
 # App fixture with database integration
 # ================================================================================
 
-@pytest.fixture(scope="function")
-async def test_app(db_session: AsyncSession) -> Generator:
+@pytest_asyncio.fixture(scope="function")
+async def test_app(db_session: AsyncSession):
     """Create test app with database integration."""
     from bff_service import config as config_module
     from bff_service.db import session as db_session
@@ -127,7 +128,7 @@ def client(test_app) -> Generator[TestClient, None, None]:
         yield tc
 
 
-@pytest.fixture(scope="function")
+@pytest_asyncio.fixture(scope="function")
 async def async_client(test_app) -> AsyncGenerator[AsyncClient, None]:
     """Create async test client."""
     async with AsyncClient(app=test_app, base_url="http://test") as ac:
@@ -141,15 +142,17 @@ async def async_client(test_app) -> AsyncGenerator[AsyncClient, None]:
 
 @pytest.fixture
 def test_user_data():
-    """Sample user registration data."""
+    """Sample user registration data with unique email."""
+    import time
+    timestamp = int(time.time() * 1000)
     return {
-        "email": "test@example.com",
+        "email": f"test-{timestamp}@example.com",
         "password": "__REDACTADO_PASSWORD__",
         "full_name": "Test User",
     }
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def create_test_user(db_session: AsyncSession, test_user_data):
     """Factory fixture to create a test user in the database."""
 
@@ -177,7 +180,7 @@ async def create_test_user(db_session: AsyncSession, test_user_data):
     return _create_user
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def authenticated_user(create_test_user):
     """Create and authenticate a test user, returning tokens."""
 
@@ -214,7 +217,7 @@ async def authenticated_user(create_test_user):
 # ================================================================================
 
 
-@pytest.fixture(autouse=True)
+@pytest_asyncio.fixture(autouse=True)
 async def cleanup_asyncio_tasks():
     """Ensure all async tasks are cleaned up after each test."""
     before_tasks = set(asyncio.all_tasks())
@@ -351,6 +354,7 @@ def test_login_invalid_password(client: TestClient, test_user_data):
     assert response.status_code == 401
 
 
+@pytest.mark.asyncio
 async def test_login_inactive_user(db_session: AsyncSession, test_user_data, test_app):
     """Test login with inactive user fails."""
     from bff_service.security.password import PasswordService

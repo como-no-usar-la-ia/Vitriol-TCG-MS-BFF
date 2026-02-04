@@ -1,6 +1,7 @@
 """Pytest configuration and fixtures for BFF Service tests."""
 
 from collections.abc import AsyncGenerator, Generator
+from unittest.mock import AsyncMock, MagicMock
 import os
 from uuid import UUID
 
@@ -10,6 +11,50 @@ from httpx import AsyncClient
 
 # Set testing flag before any imports
 os.environ["TESTING"] = "true"
+
+
+@pytest.fixture
+def db_session():
+    """Create a mock database session for testing services.
+
+    This fixture provides a mock session that can be used to test
+    service methods that require database access without needing
+    a real database connection.
+
+    Example:
+        def test_service_method(db_session):
+            service = MyService(session=db_session)
+            result = await service.my_method()
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    class MockDBSession:
+        """Mock database session that properly handles async calls."""
+
+        def __init__(self):
+            self.add = MagicMock()
+            self.flush = AsyncMock()
+            self.commit = AsyncMock()
+            self.rollback = AsyncMock()
+            self.refresh = AsyncMock()
+            self.expunge = MagicMock()
+            self._execute_result = None
+
+        def set_execute_result(self, result):
+            """Set the result for execute() calls."""
+            self._execute_result = result
+
+        async def execute(self, statement):
+            """Mock execute that returns the preset result."""
+            if self._execute_result is not None:
+                return self._execute_result
+            # Default empty result
+            mock_result = MagicMock()
+            mock_result.scalar_one_or_none = MagicMock(return_value=None)
+            mock_result.first = MagicMock(return_value=None)
+            return mock_result
+
+    return MockDBSession()
 
 
 @pytest.fixture
