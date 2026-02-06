@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bff_service.db.models import AuthUser
 from bff_service.db.session import get_async_session
+from bff_service.security import auth_rate_limit
+from bff_service.security.auth_rate_limit import get_auth_rate_limiter
 from bff_service.services.auth_service import AuthService
 
 
@@ -197,6 +199,18 @@ async def get_auth_service(session: DbSession) -> AuthService:
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+async def get_auth_rate_limiter_dep():
+    """Get the auth rate limiter instance.
+
+    Returns:
+        AuthRateLimiter instance
+    """
+    return get_auth_rate_limiter()
+
+
+AuthRateLimiterDep = Annotated[auth_rate_limit.AuthRateLimiter, Depends(get_auth_rate_limiter_dep)]
 
 
 __all__ = [

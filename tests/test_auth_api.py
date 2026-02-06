@@ -147,7 +147,7 @@ def test_user_data():
     timestamp = int(time.time() * 1000)
     return {
         "email": f"test-{timestamp}@example.com",
-        "password": "__REDACTADO_PASSWORD__",
+        "password": "__REDACTADO_PASSWORD__",  # Strong password: mixed case, digit, special char, no patterns
         "full_name": "Test User",
     }
 
@@ -186,7 +186,7 @@ async def authenticated_user(create_test_user):
 
     async def _auth_user(
         email: str = "auth@example.com",
-        password: str = "__REDACTADO_PASSWORD__",
+        password: str = "__REDACTADO_PASSWORD__",  # Strong password
         full_name: str = "Auth User",
     ) -> tuple[AuthUser, dict]:
         from bff_service.security.jwt import JWTService
@@ -295,7 +295,7 @@ def test_register_invalid_email(client: TestClient):
     """Test registration with invalid email fails."""
     data = {
         "email": "not-an-email",
-        "password": "__REDACTADO_PASSWORD__",
+        "password": "__REDACTADO_PASSWORD__",  # Strong password
     }
     response = client.post("/api/v1/auth/register", json=data)
     assert response.status_code == 422
@@ -520,7 +520,7 @@ def test_change_password_success(client: TestClient, test_user_data):
     # Change password
     password_data = {
         "current_password": test_user_data["password"],
-        "new_password": "__REDACTADO_NEW_PASSWORD__",
+        "new_password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
     }
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
     response = client.post("/api/v1/auth/change-password", json=password_data, headers=headers)
@@ -534,7 +534,7 @@ def test_change_password_success(client: TestClient, test_user_data):
     # Login with new password should succeed
     login_data_new = {
         "email": test_user_data["email"],
-        "password": "__REDACTADO_NEW_PASSWORD__",
+        "password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
     }
     login_response3 = client.post("/api/v1/auth/login", json=login_data_new)
     assert login_response3.status_code == 200
@@ -555,7 +555,7 @@ def test_change_password_wrong_current(client: TestClient, test_user_data):
     # Try to change with wrong current password
     password_data = {
         "current_password": "__REDACTADO_PASSWORD__",
-        "new_password": "__REDACTADO_NEW_PASSWORD__",
+        "new_password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
     }
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
     response = client.post("/api/v1/auth/change-password", json=password_data, headers=headers)

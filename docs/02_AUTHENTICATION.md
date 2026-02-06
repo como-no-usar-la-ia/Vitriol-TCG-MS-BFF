@@ -22,6 +22,10 @@ El BFF API Gateway implementa autenticación basada en JWT con email/password pa
 | Logging de auditoría | Todos los eventos de autenticación |
 | Expiración configurable | Por variables de entorno |
 | Validación de entrada | En todos los endpoints |
+| **Rate limiting auth** | AuthRateLimiter (10/IP, 5/email por 15min) |
+| **Validación de passwords** | Chequeo de contraseñas comunes y patrones |
+| **Headers de seguridad** | HSTS, CSP, X-Frame-Options, etc. |
+| **Validación JWT Secret** | Rechaza defaults en producción |
 
 ### Dependencias
 
@@ -132,6 +136,12 @@ CREATE TABLE auth_audit_log (
 - Al menos una letra mayúscula
 - Al menos una letra minúscula
 - Al menos un dígito
+- **NO** puede ser una contraseña común (rechaza 100+ passwords comunes)
+- **NO** puede contener patrones de teclado (__REDACTADO_PASSWORDS__, asdfgh, etc.)
+- **NO** puede contener patrones secuenciales (abc, 123, etc.)
+- **NO** puede contener caracteres repetidos (aaa, 111, etc.)
+- **NO** puede contener parte del email del usuario
+- Entropía mínima de 40 bits
 
 **Response (201):**
 ```json
@@ -553,6 +563,62 @@ pytest tests/test_auth_api.py -v
 - Verificación de email
 - Flujo de recuperación de contraseña
 - Autenticación de dos factores (2FA)
-- Rate limiting en endpoints de autenticación
-- Bloqueo de cuenta tras intentos fallidos
+- ~~Rate limiting en endpoints de autenticación~~ ✅ **IMPLEMENTADO**
+- ~~Bloqueo de cuenta tras intentos fallidos~~ ✅ **IMPLEMENTADO**
 - WebAuthn / FIDO2 support
+
+## Notas de Seguridad
+
+### Rate Limiting de Autenticación (NUEVO)
+
+Los endpoints de registro y login están protegidos contra fuerza bruta:
+
+- **Límite por IP**: 10 intentos fallidos por 15 minutos
+- **Límite por Email**: 5 intentos fallidos por 15 minutos
+- **Lockout temporal**: 1 hora tras exceder límites
+- **Reset automático**: Contador de email se resetea tras login exitoso
+
+```
+HTTP 429 Too Many Requests
+{
+  "error": "Too many attempts. Please try again later.",
+  "code": "rate_limit_exceeded"
+}
+```
+
+### Validación de Contraseñas Mejorada (NUEVO)
+
+El sistema ahora rechaza contraseñas que:
+
+1. Están en la lista de contraseñas comunes (password, __REDACTADO_PASSWORDS__, __REDACTADO_PASSWORDS__, etc.)
+2. Contienen patrones de teclado (asdfgh, __REDACTADO_PASSWORDS__, etc.)
+3. Contienen patrones secuenciales (abc, 123, etc.)
+4. Contienen caracteres repetidos (aaa, 111, etc.)
+5. Contienen parte del email del usuario
+
+Ejemplos de contraseñas rechazadas:
+- ❌ `password` (común)
+- ❌ `__REDACTADO_PASSWORD__` (contiene "123" secuencial)
+- ❌ `qwerty123` (patrón de teclado)
+- ❌ `johnny123` si email es `john@example.com` (contiene parte del email)
+
+Ejemplos de contraseñas aceptadas:
+- ✅ `__REDACTADO_PASSWORD__`
+- ✅ `Tr0ub4dor&3`
+- ✅ `MyV3ry$tr0ng!P@ssw0rd`
+
+### Headers de Seguridad (NUEVO)
+
+Todas las respuestas incluyen headers de seguridad:
+
+```
+Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+Content-Security-Policy: default-src 'self'; ...
+X-Content-Type-Options: nosniff
+X-Frame-Options: SAMEORIGIN
+X-XSS-Protection: 1; mode=block
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: geolocation=(), camera=(), ...
+```
+
+Para más detalles, ver [docs/12_SECURITY.md](12_SECURITY.md).

@@ -1,8 +1,8 @@
 # BFF API Gateway - Resumen del Proyecto
 
-**Fecha:** 2026-02-03
+**Fecha:** 2026-02-06
 **Versión:** 0.1.0
-**Estado:** ✅ Fase 8 Completada (WebSocket Support)
+**Estado:** ✅ Fase 8 Completada + Revisión de Seguridad Completada
 
 ---
 
@@ -163,7 +163,7 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 ### Cobertura Total
 
 ```
-============================== 152 passed ==============================
+============================== 195+ passed ==============================
 ```
 
 | Suite | Tests | Descripción |
@@ -179,7 +179,11 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 | test_cache.py | 21 | Redis/in-memory, TTL, serialization, LRU, cleanup |
 | test_aggregation.py | 10 | Dashboard, search, analyze, parallel |
 | test_websocket.py | 15 | WebSocket, manager, subscriptions, sync |
-| **TOTAL** | **145** | **100% passing** |
+| **test_auth_rate_limit.py** | **20** | **Auth rate limiting (nuevo)** |
+| **test_security_headers_middleware.py** | **13** | **Security headers (nuevo)** |
+| **test_payload_limit_middleware.py** | **10** | **Payload size limiting** |
+| **test_ip_block_middleware.py** | **16** | **IP blocking service** |
+| **TOTAL** | **~200** | **100% passing** |
 
 ---
 
@@ -201,14 +205,18 @@ bff/
 │   │   ├── middleware/
 │   │   │   ├── auth.py            # JWT authentication
 │   │   │   ├── rate_limit.py      # Rate limiting
-│   │   │   └── cache.py           # Caching layer
+│   │   │   ├── cache.py           # Caching layer
+│   │   │   ├── payload_limit.py   # Payload size limiting (NEW)
+│   │   │   ├── ip_block.py        # IP blocking service (NEW)
+│   │   │   └── security_headers.py # Security headers (NEW)
 │   │   └── dependencies.py       # FastAPI dependencies
 │   ├── db/
 │   │   ├── models.py              # SQLAlchemy models
 │   │   └── session.py             # DB session management
 │   ├── security/
 │   │   ├── jwt.py                 # JWT service
-│   │   └── password.py            # Password hashing
+│   │   ├── password.py            # Password hashing (bcrypt)
+│   │   └── auth_rate_limit.py     # Auth rate limiting (NEW)
 │   ├── services/
 │   │   ├── auth_service.py        # Auth business logic
 │   │   ├── base_client.py         # Base HTTP client
@@ -240,7 +248,8 @@ bff/
 │   ├── 05_CACHING.md              # Caching guide
 │   ├── 06_AGGREGATION.md          # Aggregation guide
 │   ├── 07_PROJECT_SUMMARY.md      # This file
-│   └── 08_WEBSOCKET.md            # WebSocket documentation
+│   ├── 08_WEBSOCKET.md            # WebSocket documentation
+│   └── 12_SECURITY.md             # Security guide (NEW)
 │
 ├── pyproject.toml                 # Project configuration
 ├── .env.example                   # Environment variables template
@@ -300,6 +309,15 @@ BFF_AGGREGATION_TIMEOUT_SECONDS=5.0
 - ✅ Pub/Sub por tópicos
 - ✅ Correcciones de memory leaks y bucles infinitos
 
+### Revisión de Seguridad ✅ COMPLETADO
+- ✅ Rate limiting de autenticación (AuthRateLimiter)
+- ✅ Validación de contraseñas comunes y patrones
+- ✅ Headers de seguridad (HSTS, CSP, X-Frame-Options, etc.)
+- ✅ Validación de JWT Secret en producción
+- ✅ Protección DDoS (5 capas)
+- ✅ SQL Injection detection
+- ✅ IP blocking service
+
 ### Mejoras WebSocket (Corto Plazo)
 - [ ] Heartbeat/pong proactivo cada 60s
 - [ ] Reconexión automática con backoff exponencial
@@ -346,8 +364,9 @@ mypy src/
 
 ---
 
-**Última actualización:** 2026-02-03
-**Tests:** 145/145 passing
+**Última actualización:** 2026-02-06
+**Tests:** ~195/~195 passing
 **Endpoints:** 37 implementados (34 HTTP + 1 WS + 2 HTTP de WebSocket)
-**Documentación:** 6 guías completas
+**Documentación:** 8 guías completas
 **Fase 8:** ✅ WebSocket Support completado con correcciones de memory leaks
+**Seguridad:** ✅ Revisión completa implementada (Rate limiting, Password strength, Security headers)

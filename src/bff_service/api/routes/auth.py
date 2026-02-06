@@ -10,15 +10,20 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, ValidationInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bff_service.api.dependencies import (
     AuthCurrentUser,
+    AuthRateLimiterDep,
     AuthServiceDep,
     CurrentUser,
     DbSession,
+)
+from mtcg_common.security.password_strength import (
+    get_error_message,
+    validate_password as validate_password_strength,
 )
 from bff_service.db.models import AuthUser
 from bff_service.services.auth_service import (
@@ -47,11 +52,19 @@ class RegisterRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def validate_password(cls, v: str) -> str:
+    def validate_password(cls, v: str, info: ValidationInfo) -> str:
         """Validate password strength.
+
+        Checks for:
+        - Common passwords
+        - Keyboard patterns
+        - Sequential patterns
+        - Minimum entropy
+        - Character variety
 
         Args:
             v: Password string
+            info: Field validation info
 
         Returns:
             Validated password
@@ -59,12 +72,18 @@ class RegisterRequest(BaseModel):
         Raises:
             ValueError: If password doesn't meet requirements
         """
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one __REDACTADO_PASSWORDS__ letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one digit")
+        # Get email from form data if available
+        email = None
+        if isinstance(info.data, dict):
+            email = info.data.get("email")
+
+        is_valid, errors = validate_password_strength(v, email=email)
+
+        if not is_valid:
+            # Get the first error message for user feedback
+            error_msgs = [get_error_message(e) for e in errors]
+            raise ValueError(f"Password validation failed: {'; '.join(error_msgs)}")
+
         return v
 
 
@@ -92,6 +111,13 @@ class ChangePasswordRequest(BaseModel):
     def validate_password(cls, v: str) -> str:
         """Validate password strength.
 
+        Checks for:
+        - Common passwords
+        - Keyboard patterns
+        - Sequential patterns
+        - Minimum entropy
+        - Character variety
+
         Args:
             v: Password string
 
@@ -101,12 +127,13 @@ class ChangePasswordRequest(BaseModel):
         Raises:
             ValueError: If password doesn't meet requirements
         """
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one __REDACTADO_PASSWORDS__ letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one digit")
+        is_valid, errors = validate_password_strength(v)
+
+        if not is_valid:
+            # Get the first error message for user feedback
+            error_msgs = [get_error_message(e) for e in errors]
+            raise ValueError(f"Password validation failed: {'; '.join(error_msgs)}")
+
         return v
 
 
@@ -155,13 +182,16 @@ class ErrorResponse(BaseModel):
     status_code=status.HTTP_201_CREATED,
     responses={
         400: {"model": ErrorResponse, "description": "User already exists or invalid data"},
+        429: {"model": ErrorResponse, "description": "Too many requests"},
     },
     tags=["Authentication"],
 )
 async def register(
     request_data: RegisterRequest,
+    request: Request,  # type: ignore[name-defined]
     auth_service: AuthServiceDep,
     db_session: DbSession,
+    rate_limiter: AuthRateLimiterDep,
 ) -> AuthUser:
     """Register a new user.
 
@@ -170,27 +200,46 @@ async def register(
 
     Args:
         request_data: Registration data (email, password, optional full_name)
+        request: FastAPI request
         auth_service: Authentication service
         db_session: Database session
+        rate_limiter: Auth rate limiter
 
     Returns:
         Created user data
 
     Raises:
         400: If email already exists or password is invalid
+        429: If rate limit is exceeded
     """
+    # Check rate limit before processing
+    is_allowed, error_msg = rate_limiter.check_rate_limit(request, email=request_data.email)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"error": error_msg, "code": "rate_limit_exceeded"},
+        )
+
     try:
         user = await auth_service.register_user(
             email=request_data.email,
             password=request_data.password,
             full_name=request_data.full_name,
         )
+        # Record successful attempt
+        rate_limiter.record_attempt(request, email=request_data.email, success=True)
         return user  # type: ignore[return-value]
     except UserAlreadyExistsError as e:
+        # Record failed attempt (email already exists could be probing)
+        rate_limiter.record_attempt(request, email=request_data.email, success=False)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"error": e.message, "code": e.code},
         ) from e
+    except Exception:
+        # Record failed attempt on other errors
+        rate_limiter.record_attempt(request, email=request_data.email, success=False)
+        raise
 
 
 @router.post(
@@ -198,6 +247,7 @@ async def register(
     response_model=TokenResponse,
     responses={
         401: {"model": ErrorResponse, "description": "Invalid credentials"},
+        429: {"model": ErrorResponse, "description": "Too many requests"},
     },
     tags=["Authentication"],
 )
@@ -205,6 +255,7 @@ async def login(
     request_data: LoginRequest,
     request: Request,  # type: ignore[name-defined]
     auth_service: AuthServiceDep,
+    rate_limiter: AuthRateLimiterDep,
 ) -> dict:
     """Authenticate a user and return tokens.
 
@@ -214,13 +265,23 @@ async def login(
         request_data: Login data (email, password)
         request: FastAPI request
         auth_service: Authentication service
+        rate_limiter: Auth rate limiter
 
     Returns:
         Token pair with access_token, refresh_token, expires_in
 
     Raises:
         401: If credentials are invalid or user is inactive
+        429: If rate limit is exceeded
     """
+    # Check rate limit before processing
+    is_allowed, error_msg = rate_limiter.check_rate_limit(request, email=request_data.email)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"error": error_msg, "code": "rate_limit_exceeded"},
+        )
+
     # Get client info from request
     user_agent = request.headers.get("user-agent")
     forwarded = request.headers.get("X-Forwarded-For")
@@ -235,8 +296,12 @@ async def login(
             user_agent=user_agent,
             request_id=getattr(request.state, "request_id", None),  # type: ignore[attr-defined]
         )
+        # Record successful attempt
+        rate_limiter.record_attempt(request, email=request_data.email, success=True)
         return token_pair.model_dump()
     except (InvalidCredentialsError, UserInactiveError) as e:
+        # Record failed attempt
+        rate_limiter.record_attempt(request, email=request_data.email, success=False)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": e.message, "code": e.code},

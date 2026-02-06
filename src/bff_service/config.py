@@ -4,10 +4,15 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import SettingsConfigDict
 
 from mtcg_common.config import BaseServiceSettings
+from mtcg_common.security.config_validator import (
+    SecurityValidator,
+    generate_secret_key,
+    is_insecure_default,
+)
 
 
 class Settings(BaseServiceSettings):
@@ -43,7 +48,8 @@ class Settings(BaseServiceSettings):
     # JWT Configuration (for Phase 2)
     jwt_secret_key: str = Field(
         default="change-this-secret-key-in-production",
-        description="Secret key for JWT signing",
+        description="Secret key for JWT signing. Must be at least 32 characters in production.",
+        min_length=16,
     )
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60
@@ -133,6 +139,48 @@ class Settings(BaseServiceSettings):
         le=100 * 1024 * 1024,  # 100MB maximum
         description="Maximum request body size in bytes",
     )
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def validate_jwt_secret(cls, v: str) -> str:
+        """Validate JWT secret key for security.
+
+        Args:
+            v: The secret key value
+
+        Returns:
+            The validated secret key
+
+        Raises:
+            ValueError: If using insecure default in production
+        """
+        # Get current environment
+        env = os.environ.get("ENVIRONMENT", "development")
+
+        # Check for insecure defaults in production
+        if env in ("production", "staging"):
+            if is_insecure_default(v):
+                raise ValueError(
+                    "JWT_SECRET_KEY cannot use default value in production. "
+                    "Set BFF_JWT_SECRET_KEY environment variable to a secure random value "
+                    f"(at least 32 characters). Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
+                )
+            if len(v) < 32:
+                raise ValueError(
+                    f"JWT_SECRET_KEY must be at least 32 characters in production (current: {len(v)})"
+                )
+
+        # Log warning in development if using default
+        if env == "development" and is_insecure_default(v):
+            import warnings
+            warnings.warn(
+                "Using default JWT secret key. This is insecure for production! "
+                "Set BFF_JWT_SECRET_KEY environment variable.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+        return v
 
     def get_nats_client_id(self) -> str:
         """Get NATS client ID, generating if not set."""

@@ -12,6 +12,10 @@ from bff_service.api.middleware.auth import JWTAuthMiddleware
 from bff_service.api.middleware.ip_block import IPBlockService, set_ip_block_service
 from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
 from bff_service.api.middleware.rate_limit import RateLimitMiddleware
+from bff_service.api.middleware.security_headers import (
+    SecurityHeadersMiddleware,
+    get_default_security_config,
+)
 from bff_service.api.routes.aggregation import router as aggregation_router
 from bff_service.api.routes.auth import router as auth_router
 from bff_service.api.routes.batch import router as batch_router
@@ -119,6 +123,12 @@ def create_app() -> FastAPI:
 
     # Payload size limiting (protects against large payload attacks)
     app.add_middleware(PayloadSizeMiddleware)
+
+    # Security headers (applies to all responses)
+    security_config = get_default_security_config(
+        environment=settings.environment if hasattr(settings, "environment") else "development"
+    )
+    app.add_middleware(SecurityHeadersMiddleware, config=security_config, environment=settings.environment if hasattr(settings, "environment") else "development")
 
     # Configure CORS
     app.add_middleware(
