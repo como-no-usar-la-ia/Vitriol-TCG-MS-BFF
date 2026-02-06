@@ -9,6 +9,8 @@ from fastapi.responses import Response
 from structlog import get_logger
 
 from bff_service.api.middleware.auth import JWTAuthMiddleware
+from bff_service.api.middleware.ip_block import IPBlockService, set_ip_block_service
+from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
 from bff_service.api.middleware.rate_limit import RateLimitMiddleware
 from bff_service.api.routes.aggregation import router as aggregation_router
 from bff_service.api.routes.auth import router as auth_router
@@ -57,6 +59,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     is_testing = os.getenv("TESTING", "false").lower() == "true"
 
+    # Initialize IP blocking service (skip in testing)
+    if not is_testing:
+        try:
+            redis_url = getattr(settings, "rate_limit_redis_url", None)
+            ip_block_service = IPBlockService(
+                redis_url=redis_url,
+                auto_block_threshold=5,  # Block after 5 violations
+                auto_block_duration=3600,  # 1 hour block
+            )
+            set_ip_block_service(ip_block_service)
+            logger.info("IP blocking service initialized")
+        except Exception as e:
+            logger.warning("Failed to initialize IP blocking service", error=str(e))
+
+    # Database initialization
     if not is_testing:
         try:
             await init_db()
@@ -71,7 +88,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Shutdown: Clean up connections
     if not is_testing:
+        from bff_service.api.middleware.ip_block import get_ip_block_service
         from bff_service.db import close_db
+
+        # Close IP blocking service
+        ip_block_service = get_ip_block_service()
+        if ip_block_service:
+            await ip_block_service.close()
 
         await close_db()
     logger.info("Shutting down BFF API Gateway")
@@ -93,6 +116,9 @@ def create_app() -> FastAPI:
 
     # Prometheus metrics middleware (must be first)
     app.add_middleware(PrometheusASGIMiddleware, app_name="bff-service")
+
+    # Payload size limiting (protects against large payload attacks)
+    app.add_middleware(PayloadSizeMiddleware)
 
     # Configure CORS
     app.add_middleware(

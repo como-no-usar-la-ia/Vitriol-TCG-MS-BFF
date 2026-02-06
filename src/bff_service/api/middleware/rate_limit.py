@@ -24,6 +24,13 @@ from structlog import get_logger
 
 from bff_service.config import get_settings
 
+# Import IP blocking service for auto-blocking on violations
+try:
+    from bff_service.api.middleware.ip_block import get_ip_block_service
+    _ip_block_available = True
+except ImportError:
+    _ip_block_available = False
+
 logger = get_logger(__name__)
 
 
@@ -433,6 +440,25 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # If rate limited, return 429
         if not allowed:
+            # Record violation for auto-blocking
+            if _ip_block_available:
+                ip_block_service = get_ip_block_service()
+                if ip_block_service:
+                    should_block = ip_block_service.record_violation(
+                        client_ip, "rate_limit"
+                    )
+                    if should_block:
+                        # Auto-block the IP
+                        await ip_block_service.block_ip(
+                            client_ip,
+                            reason="auto_block: repeated rate limit violations",
+                            duration_seconds=3600,  # 1 hour
+                        )
+                        logger.warning(
+                            "IP auto-blocked due to repeated rate limit violations",
+                            ip=client_ip,
+                        )
+
             return Response(
                 content='{"error":"Rate limit exceeded","message":"Too many requests"}',
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,

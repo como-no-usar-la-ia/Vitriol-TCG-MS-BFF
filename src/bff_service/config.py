@@ -1,5 +1,6 @@
 """Configuration for BFF Service using pydantic-settings."""
 
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -72,8 +73,11 @@ class Settings(BaseServiceSettings):
         description="Timeout for calls to downstream services",
     )
 
-    # Rate Limiting (for Phase 5)
-    rate_limit_enabled: bool = False
+    # Rate Limiting (enabled by default in production)
+    rate_limit_enabled: bool = Field(
+        default_factory=lambda: os.environ.get("ENVIRONMENT", "development") != "development",
+        description="Enable rate limiting middleware",
+    )
     rate_limit_redis_url: str = Field(
         default="redis://localhost:6379/0",
         description="Redis URL for rate limiting",
@@ -120,6 +124,14 @@ class Settings(BaseServiceSettings):
         ge=10,
         le=1000,
         description="Items per page when streaming",
+    )
+
+    # Payload size limits (DDoS protection)
+    max_body_size: int = Field(
+        default=10 * 1024 * 1024,  # 10MB
+        ge=1024 * 1024,  # 1MB minimum
+        le=100 * 1024 * 1024,  # 100MB maximum
+        description="Maximum request body size in bytes",
     )
 
     def get_nats_client_id(self) -> str:
