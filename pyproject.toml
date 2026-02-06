@@ -53,6 +53,7 @@ dependencies = [
 
     # Logging
     "structlog>=24.1.0",
+    "prometheus-client>=0.21.0",
 
     # Redis (for future phases - rate limiting, cache)
     "redis>=5.0.1",
@@ -112,6 +113,9 @@ testpaths = ["tests"]
 addopts = "-v --tb=__REDACTADO_INTERNAL_API_SECRET__"
 filterwarnings = [
     "ignore::DeprecationWarning",
+]
+markers = [
+    "integration: marks tests as integration tests (deselect with '-m \"not integration\"')"
 ]
 
 [tool.coverage.run]

@@ -58,8 +58,12 @@ class Settings(BaseServiceSettings):
         description="Library service base URL",
     )
     search_service_url: str = Field(
+        default="http://localhost:8004",
+        description="Search service base URL",
+    )
+    ingest_service_url: str = Field(
         default="http://localhost:8003",
-        description="Search service base URL (future)",
+        description="Ingest service base URL",
     )
 
     # Timeout for service calls
@@ -90,6 +94,7 @@ class Settings(BaseServiceSettings):
     # Logging
     log_format: Literal["json", "text"] = "json"
     log_level: str = "INFO"
+    environment: str = "development"
 
     # Batch settings
     batch_max_operations: int = Field(

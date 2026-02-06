@@ -1,0 +1,417 @@
+"""Search proxy routes for BFF API Gateway.
+
+Proxies requests to the Search Service while propagating
+tenant/user context from JWT authentication.
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Body, Depends, Query, Request
+from pydantic import BaseModel, Field
+
+from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.services.search_client import SearchServiceClient
+
+router = APIRouter()
+
+
+# ================================================================================
+# Request/Response Schemas
+# ================================================================================
+
+
+class SearchRequest(BaseModel):
+    """Request schema for catalog search."""
+
+    query: str = Field(..., min_length=1, max_length=200, description="Search query")
+    page: int = Field(1, ge=1, description="Page number")
+    limit: int = Field(50, ge=1, le=100, description="Results per page")
+    game_id: UUID | None = Field(None, description="Filter by game ID")
+    set_code: str | None = Field(None, description="Filter by set code")
+    rarity: str | None = Field(None, description="Filter by rarity")
+    colors: list[str] | None = Field(None, description="Color filter (W,U,B,R,G,C)")
+    color_mode: str = Field("include", pattern="^(exact|include|any)$", description="Color mode")
+    min_cmc: float | None = Field(None, ge=0, le=20, description="Minimum CMC")
+    max_cmc: float | None = Field(None, ge=0, le=20, description="Maximum CMC")
+    min_price: float | None = Field(None, ge=0, description="Minimum price USD")
+    max_price: float | None = Field(None, ge=0, description="Maximum price USD")
+    card_type: str | None = Field(None, description="Filter by card type")
+    is_foil: bool = Field(False, description="Only foil cards")
+
+
+class SuggestRequest(BaseModel):
+    """Request schema for autocomplete suggestions."""
+
+    query: str = Field(..., min_length=1, max_length=200, description="Search query")
+    limit: int = Field(10, ge=1, le=50, description="Number of suggestions")
+    game_id: UUID | None = Field(None, description="Filter by game ID")
+
+
+class SearchResponse(BaseModel):
+    """Response schema for catalog search."""
+
+    items: list[dict] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    limit: int = 50
+    has_next: bool = False
+    query: str = ""
+
+
+class SuggestResponse(BaseModel):
+    """Response schema for autocomplete suggestions."""
+
+    items: list[dict] = Field(default_factory=list)
+    query: str = ""
+
+
+class MetadataResponse(BaseModel):
+    """Response schema for metadata endpoints."""
+
+    items: list[dict] | list[str] = Field(default_factory=list)
+
+
+# ================================================================================
+# Endpoints
+# ================================================================================
+
+
+@router.post(
+    "/search",
+    response_model=SearchResponse,
+    tags=["Search"],
+    summary="Search catalog cards",
+)
+async def search(
+    request_data: SearchRequest,
+    user: AuthCurrentUser,
+) -> dict:
+    """Search catalog cards with filters.
+
+    Uses fuzzy text search on name and type_line.
+    Supports filtering by game, set, rarity, colors, CMC, price, and card type.
+
+    Args:
+        request_data: Search request with query and filters
+        user: Authenticated user from JWT
+
+    Returns:
+        Search response with items, total, page, limit, has_next
+
+    Raises:
+        400: Invalid request parameters
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.search(
+            query=request_data.query,
+            page=request_data.page,
+            limit=request_data.limit,
+            game_id=request_data.game_id,
+            set_code=request_data.set_code,
+            rarity=request_data.rarity,
+            colors=request_data.colors,
+            color_mode=request_data.color_mode,
+            min_cmc=request_data.min_cmc,
+            max_cmc=request_data.max_cmc,
+            min_price=request_data.min_price,
+            max_price=request_data.max_price,
+            card_type=request_data.card_type,
+            is_foil=request_data.is_foil,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search",
+    response_model=SearchResponse,
+    tags=["Search"],
+    summary="Search catalog cards (GET)",
+)
+async def search_get(
+    user: AuthCurrentUser,
+    q: str = Query(..., min_length=1, max_length=200, description="Search query"),
+    page: int = Query(1, ge=1, description="Page number"),
+    limit: int = Query(50, ge=1, le=100, description="Results per page"),
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+    set_code: str | None = Query(None, description="Filter by set code"),
+    rarity: str | None = Query(None, description="Filter by rarity"),
+    colors: str | None = Query(None, description="Colors: W,U,B,R,G,C (comma-separated)"),
+    color_mode: str = Query("include", pattern="^(exact|include|any)$", description="Color mode"),
+    min_cmc: float | None = Query(None, ge=0, le=20, description="Minimum CMC"),
+    max_cmc: float | None = Query(None, ge=0, le=20, description="Maximum CMC"),
+    min_price: float | None = Query(None, ge=0, description="Minimum price USD"),
+    max_price: float | None = Query(None, ge=0, description="Maximum price USD"),
+    card_type: str | None = Query(None, description="Filter by card type"),
+    is_foil: bool = Query(False, description="Only foil cards"),
+) -> dict:
+    """Search catalog cards via GET (for URL sharing).
+
+    All parameters from POST /search are available as query parameters.
+
+    Args:
+        user: Authenticated user from JWT
+        q: Search query
+        page: Page number
+        limit: Results per page
+        game_id: Filter by game ID
+        set_code: Filter by set code
+        rarity: Filter by rarity
+        colors: Colors (comma-separated)
+        color_mode: Color matching mode
+        min_cmc: Minimum CMC
+        max_cmc: Maximum CMC
+        min_price: Minimum price USD
+        max_price: Maximum price USD
+        card_type: Filter by card type
+        is_foil: Only foil cards
+
+    Returns:
+        Search response with items, total, page, limit, has_next
+
+    Raises:
+        400: Invalid request parameters
+        500: Search service error
+    """
+    # Parse colors if provided
+    colors_list = None
+    if colors:
+        colors_list = [c.strip().upper() for c in colors.split(",")]
+
+    client = SearchServiceClient()
+
+    try:
+        return await client.search(
+            query=q,
+            page=page,
+            limit=limit,
+            game_id=game_id,
+            set_code=set_code,
+            rarity=rarity,
+            colors=colors_list,
+            color_mode=color_mode,
+            min_cmc=min_cmc,
+            max_cmc=max_cmc,
+            min_price=min_price,
+            max_price=max_price,
+            card_type=card_type,
+            is_foil=is_foil,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.post(
+    "/search/suggest",
+    response_model=SuggestResponse,
+    tags=["Search"],
+    summary="Get autocomplete suggestions",
+)
+async def suggest(
+    request_data: SuggestRequest,
+    user: AuthCurrentUser,
+) -> dict:
+    """Get autocomplete suggestions for card names.
+
+    Returns top matching cards with basic info for dropdowns.
+
+    Args:
+        request_data: Suggest request with query and limit
+        user: Authenticated user from JWT
+
+    Returns:
+        Suggestions with items (id, name, set_name, image_uri)
+
+    Raises:
+        400: Invalid request parameters
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.suggest(
+            query=request_data.query,
+            limit=request_data.limit,
+            game_id=request_data.game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search/item/{item_id}",
+    response_model=dict,
+    tags=["Search"],
+    summary="Get catalog item by ID",
+)
+async def get_item(
+    item_id: str,
+    user: AuthCurrentUser,
+) -> dict:
+    """Get a specific catalog item by ID.
+
+    Args:
+        item_id: Item UUID from catalog
+        user: Authenticated user from JWT
+
+    Returns:
+        Catalog item data
+
+    Raises:
+        404: Item not found
+        500: Search service error
+    """
+    from fastapi import HTTPException, status
+
+    client = SearchServiceClient()
+
+    try:
+        result = await client.get_item(
+            item_id=item_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Catalog item {item_id} not found",
+            )
+
+        return result
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search/sets",
+    tags=["Search"],
+    summary="Get all card sets",
+)
+async def get_sets(
+    user: AuthCurrentUser,
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict:
+    """Get all available card sets with card counts.
+
+    Args:
+        user: Authenticated user from JWT
+        game_id: Filter by game ID
+
+    Returns:
+        Sets response with items (set_id, set_name, card_count)
+
+    Raises:
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.get_sets(
+            game_id=game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search/rarities",
+    tags=["Search"],
+    summary="Get all rarities",
+)
+async def get_rarities(
+    user: AuthCurrentUser,
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict:
+    """Get all available rarity values.
+
+    Args:
+        user: Authenticated user from JWT
+        game_id: Filter by game ID
+
+    Returns:
+        Rarities response with items list
+
+    Raises:
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.get_rarities(
+            game_id=game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search/types",
+    tags=["Search"],
+    summary="Get all card types",
+)
+async def get_types(
+    user: AuthCurrentUser,
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict:
+    """Get all available card types (Creature, Instant, etc.).
+
+    Args:
+        user: Authenticated user from JWT
+        game_id: Filter by game ID
+
+    Returns:
+        Types response with items list
+
+    Raises:
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.get_types(
+            game_id=game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search/health",
+    tags=["Search"],
+    summary="Search service health check",
+)
+async def search_health() -> dict:
+    """Check Search Service health.
+
+    Returns:
+        Health status with status, service, version, timestamp
+
+    Raises:
+        503: Search service unavailable
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.health_check()
+    finally:
+        await client.close()
+
+
+__all__ = ["router"]

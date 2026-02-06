@@ -5,6 +5,7 @@ from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from structlog import get_logger
 
 from bff_service.api.middleware.auth import JWTAuthMiddleware
@@ -14,10 +15,17 @@ from bff_service.api.routes.auth import router as auth_router
 from bff_service.api.routes.batch import router as batch_router
 from bff_service.api.routes.catalog import router as catalog_router
 from bff_service.api.routes.health import router as health_router
+from bff_service.api.routes.ingest import router as ingest_router
 from bff_service.api.routes.library import router as library_router
+from bff_service.api.routes.search import router as search_router
 from bff_service.api.websocket.routes import router as websocket_router
 from bff_service.config import get_settings
 from bff_service.db import init_db
+from mtcg_common.metrics import (
+    PrometheusASGIMiddleware,
+    init_metrics,
+    metrics_endpoint,
+)
 
 logger = get_logger(__name__)
 
@@ -35,9 +43,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         port=settings.api_port,
         log_level=settings.log_level,
     )
+
+    # Initialize metrics
+    init_metrics(
+        service_name="bff-service",
+        service_version="0.1.0",
+        environment=settings.environment if hasattr(settings, "environment") else "development",
+    )
+
     # Startup: Initialize database connection
     # Skip database initialization in testing mode
     import os
+
     is_testing = os.getenv("TESTING", "false").lower() == "true"
 
     if not is_testing:
@@ -74,6 +91,9 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Prometheus metrics middleware (must be first)
+    app.add_middleware(PrometheusASGIMiddleware, app_name="bff-service")
+
     # Configure CORS
     app.add_middleware(
         CORSMiddleware,
@@ -103,6 +123,8 @@ def create_app() -> FastAPI:
             "/api/v1/auth/refresh",
             "/catalog/health",
             "/library/health",
+            "/search/health",
+            "/ingest/health",
         ],
     )
 
@@ -111,9 +133,17 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
     app.include_router(catalog_router, prefix="/api/v1", tags=["Catalog"])
     app.include_router(library_router, prefix="/api/v1", tags=["Library"])
+    app.include_router(search_router, prefix="/api/v1", tags=["Search"])
+    app.include_router(ingest_router, prefix="/api/v1", tags=["Ingest"])
     app.include_router(aggregation_router, prefix="/api/v1", tags=["Aggregation"])
     app.include_router(batch_router, prefix="/api/v1", tags=["Batch"])
     app.include_router(websocket_router, prefix="/api/v1", tags=["WebSocket"])
+
+    # Metrics endpoint
+    @app.get("/metrics")
+    async def metrics():
+        """Metrics endpoint for observability."""
+        return await metrics_endpoint()
 
     return app
 
