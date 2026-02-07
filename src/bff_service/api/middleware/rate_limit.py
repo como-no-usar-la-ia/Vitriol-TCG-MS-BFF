@@ -387,6 +387,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         Returns:
             HTTP response with rate limit headers
         """
+        # Skip rate limiting for WebSocket connections (handled at endpoint level)
+        # WebSocket scope has type='websocket'
+        if request.scope.get("type") == "websocket":
+            return await call_next(request)
+
         # Check if path should be skipped
         if request.url.path in self._skip_paths:
             return await call_next(request)

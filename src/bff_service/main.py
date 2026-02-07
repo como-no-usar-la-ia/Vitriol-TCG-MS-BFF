@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from structlog import get_logger
 
-from bff_service.api.middleware.auth import JWTAuthMiddleware
+from bff_service.api.middleware.websocket_compat import JWTAuthMiddlewareASGI
 from bff_service.api.middleware.ip_block import IPBlockService, set_ip_block_service
 from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
 from bff_service.api.middleware.rate_limit import RateLimitMiddleware
@@ -144,10 +144,11 @@ def create_app() -> FastAPI:
     if settings.rate_limit_enabled:
         app.add_middleware(RateLimitMiddleware)
 
-    # Add JWT authentication middleware
-    # Skips auth for health, docs, auth endpoints, and service health checks
+    # Add JWT authentication middleware (WebSocket-compatible)
+    # Uses ASGI middleware to properly support both HTTP and WebSocket connections
+    # Skips auth for health, docs, auth endpoints, service health checks, and WebSocket
     app.add_middleware(
-        JWTAuthMiddleware,
+        JWTAuthMiddlewareASGI,
         skip_paths=[
             "/health",
             "/metrics",
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
             "/api/v1/auth/register",
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
+            "/api/v1/ws",  # WebSocket - auth handled at endpoint level via query param token
             "/catalog/health",
             "/library/health",
             "/search/health",

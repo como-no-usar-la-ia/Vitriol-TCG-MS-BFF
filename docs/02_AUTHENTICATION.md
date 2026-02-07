@@ -386,8 +386,15 @@ BFF_DATABASE_URL=postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSER
 
 ## Middleware de Autenticación
 
-El BFF utiliza middleware de autenticación JWT que:
+El BFF utiliza middleware de autenticación JWT compatible con HTTP y WebSocket:
 
+### JWTAuthMiddlewareASGI (WebSocket-Compatible)
+
+**Archivo:** `src/bff_service/api/middleware/websocket_compat.py`
+
+El middleware implementa ASGI puro para soportar ambos tipos de conexión:
+
+**Para HTTP:**
 1. Extrae el JWT del header `Authorization: Bearer <token>`
 2. Valida la firma y expiración del token
 3. Añade contexto de usuario a `request.state`:
@@ -395,6 +402,23 @@ El BFF utiliza middleware de autenticación JWT que:
    - `request.state.tenant_id`
    - `request.state.email`
    - `request.state.role`
+
+**Para WebSocket:**
+- Detecta `scope["type"] == "websocket"`
+- Pasa la conexión directamente sin procesamiento (passthrough)
+- La autenticación WebSocket se maneja en el endpoint vía query parameter `?token=xxx`
+
+### Rutas Exentas de Autenticación
+
+Las siguientes rutas no requieren autenticación JWT:
+
+- `/health` - Health check
+- `/metrics` - Métricas Prometheus
+- `/docs`, `/redoc`, `/openapi.json` - Documentación API
+- `/api/v1/auth/register` - Registro de usuarios
+- `/api/v1/auth/login` - Login
+- `/api/v1/auth/refresh` - Refresh token
+- `/api/v1/ws` - WebSocket (auth manejada en endpoint)
 
 ### Rutas Protegidas
 

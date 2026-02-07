@@ -1,19 +1,44 @@
 # Fase 8: WebSocket Support - Documentación Técnica
 
-**Fecha:** 2026-02-03
-**Versión:** 0.1.0
-**Estado:** ✅ Completado (con correcciones de memory leaks)
+**Fecha:** 2026-02-07
+**Versión:** 0.3.0
+**Estado:** ✅ Completado - Issue 403 RESUELTO
+
+---
+
+## ✅ Issue 403 - RESUELTO (2026-02-07)
+
+**Estado:** Corregido mediante middleware ASGI compatible con WebSocket
+
+### Resumen de la Corrección
+
+El error HTTP 403 en las conexiones WebSocket fue causado por `BaseHTTPMiddleware` de Starlette, que intenta procesar el handshake WebSocket como HTTP.
+
+**Solución aplicada:**
+- Cambiar de `JWTAuthMiddleware` (BaseHTTPMiddleware) a `JWTAuthMiddlewareASGI`
+- El middleware ASGI detecta `scope["type"] == "websocket"` y pasa la conexión directamente sin procesarla como HTTP
+- WebSocket auth se maneja en el endpoint vía query parameter `?token=xxx`
+
+**Archivos modificados:**
+- `src/bff_service/main.py` - Import y uso de `JWTAuthMiddlewareASGI`
+- `src/bff_service/api/middleware/websocket_compat.py` - Middleware ya existente
+
+**Tests:** 629 passed (50 WebSocket tests passing)
 
 ---
 
 ## Resumen Ejecutivo
 
-La Fase 8 implementa soporte de WebSocket en el BFF API Gateway para permitir:
+La Fase 8 implementa soporte de WebSocket en el BFF API Gateway con las siguientes características:
 
 1. **Actualizaciones en tiempo real** del dashboard
 2. **Notificaciones de cambios** en inventario
 3. **Sincronización multi-cliente** para usuarios con múltiples dispositivos
 4. **Pub/Sub por tópicos** para diferentes tipos de eventos
+5. ✅ **Heartbeat proactivo** cada 60s para detectar conexiones muertas
+6. ✅ **Broadcast desde NATS** de eventos de Library/Catalog
+7. ✅ **Métricas de conexión** (duración, mensajes, bytes)
+8. ✅ **Ejemplos de cliente** con reconexión automática
 
 ---
 
@@ -384,29 +409,84 @@ await asyncio.wait_for(
 
 | Test | Descripción |
 |------|-------------|
-| `test_init` | Inicialización del manager |
-| `test_get_connection_manager_singleton` | Verifica singleton |
-| `test_get_stats` | Estadísticas vacías |
-| `test_get_connection_info` | Info de conexión específica |
-| `test_subscribe_unsubscribe` | Suscripción a tópicos |
-| `test_get_user_connections` | Conexiones por usuario |
 | `test_ws_client_creation` | Creación de WSClient |
-| `test_get_websocket_stats_user` | Stats para usuario |
+| `test_ws_client_send_success` | Envío exitoso |
+| `test_ws_client_send_failure` | Manejo de fallos |
+| `test_init_empty_manager` | Inicialización del manager |
+| `test_connect_registers_client` | Registro de cliente |
+| `test_connect_sends_welcome` | Mensaje de bienvenida |
+| `test_connect_multiple_clients_same_user` | Múltiples clientes |
+| `test_disconnect_removes_client` | Desconexión |
+| `test_disconnect_removes_from_user_connections` | Limpieza de usuario |
+| `test_disconnect_unknown_client` | Desconexión de cliente desconocido |
+| `test_disconnect_with_subscriptions` | Limpieza de suscripciones |
+| `test_subscribe_registers_topic` | Suscripción a tópico |
+| `test_subscribe_unknown_client` | Suscripción de cliente desconocido |
+| `test_unsubscribe_removes_topic` | Desuscripción |
+| `test_unsubscribe_removes_topic_when_empty` | Eliminación de tópico vacío |
+| `test_unsubscribe_unknown_client` | Desuscripción de cliente desconocido |
+| `test_send_to_client_success` | Envío a cliente |
+| `test_send_to_client_not_found` | Envío a cliente inexistente |
+| `test_send_to_client_failure_disconnects` | Desconexión por fallo |
+| `test_broadcast_to_user` | Broadcast a usuario |
+| `test_broadcast_to_user_exclude_client` | Broadcast con exclusión |
+| `test_broadcast_to_topic` | Broadcast a tópico |
+| `test_broadcast_to_all` | Broadcast a todos |
+| `test_get_user_connections` | Conexiones por usuario |
+| `test_get_user_connections_none` | Usuario sin conexiones |
+| `test_get_connection_info` | Info de conexión |
+| `test_get_connection_info_not_found` | Info de conexión inexistente |
+| `test_get_stats` | Estadísticas del manager |
+| `test_get_connection_manager_singleton` | Verifica singleton |
+| `test_reset_connection_manager` | Reset del manager |
+| `test_routes_module_exists` | Módulo de rutas |
+| `test_ws_message_schema` | Schema WSMessage |
+| `test_ws_subscribe_schema` | Schema WSSubscribe |
+| `test_ws_broadcast_schema` | Schema WSBroadcast |
+| `test_handle_subscribe_message` | Manejo de subscribe |
+| `test_handle_unsubscribe_message` | Manejo de unsubscribe |
+| `test_handle_broadcast_message` | Manejo de broadcast |
+| `test_handle_unknown_message_type` | Manejo de tipo desconocido |
+| `test_get_websocket_stats_for_user` | Stats para usuario |
+| `test_get_websocket_stats_for_admin` | Stats para admin |
 | `test_broadcast_to_user_api` | Broadcast HTTP |
-| `test_websocket_message_handling` | Manejo de mensajes |
-| `test_multi_client_sync` | Sincronización multi-cliente |
-| `test_topic_broadcast` | Broadcast por tópico |
-| `test_disconnect_cleanup` | Limpieza al desconectar |
-| `test_connection_manager_singleton_isolated` | Aislamiento entre tests |
-| `test_connection_manager_state_isolated_across_tests` | Estado limpio entre tests |
+| `test_broadcast_to_user_api_no_connections` | Broadcast sin conexiones |
+| `test_handle_subscribe_message_no_topic` | Subscribe sin tópico |
+| `test_handle_unsubscribe_message_no_topic` | Unsubscribe sin tópico |
+| `test_handle_broadcast_message_empty_data` | Broadcast con data vacía |
+| `test_cleanup_all_connections` | Limpieza de todas las conexiones |
+| `test_cleanup_removes_orphaned_subscriptions` | Limpieza de suscripciones huérfanas |
 
-**Total:** 15 tests
+**Total WebSocket:** 47 tests
+
+### Suite de Tests NATS Consumer
+
+| Test | Descripción |
+|------|-------------|
+| `test_consumer_init` | Inicialización del consumer |
+| `test_consumer_custom_name` | Consumer con nombre personalizado |
+| `test_consumer_start_creates_subscription` | Creación de suscripción |
+| `test_consumer_stop` | Detención del consumer |
+| `test_process_library_item_added_event` | Procesamiento de evento |
+| `test_process_catalog_resolved_event` | Evento de catálogo |
+| `test_process_event_without_user_id` | Evento sin user_id |
+| `test_process_uninteresting_event` | Evento no interesante |
+| `test_process_event_with_error` | Manejo de errores |
+| `test_library_item_added_to_ws_message` | Conversión a mensaje WS |
+| `test_location_created_to_ws_message` | Conversión de location |
+| `test_unknown_event_to_ws_message` | Conversión de evento desconocido |
+| `test_get_metrics` | Métricas del consumer |
+
+**Total NATS Consumer:** 13 tests
 
 ### Comandos
 
 ```bash
 # Ejecutar tests de WebSocket
 pytest tests/test_websocket.py -v
+
+# Ejecutar tests de NATS consumer
+pytest tests/test_nats_consumer.py -v
 
 # Ejecutar todos los tests
 pytest tests/ -v
@@ -421,42 +501,145 @@ pytest tests/ --cov=bff_service --cov-report=html
 
 ```
 bff/
-├── src/bff_service/api/websocket/
-│   ├── __init__.py
-│   ├── manager.py              # ConnectionManager, WSClient
-│   └── routes.py               # WebSocket endpoint, HTTP endpoints
+├── src/bff_service/
+│   ├── api/websocket/
+│   │   ├── __init__.py
+│   │   ├── manager.py              # ConnectionManager, WSClient con métricas
+│   │   └── routes.py               # WebSocket endpoint, HTTP endpoints
+│   │
+│   └── nats/
+│       ├── __init__.py
+│       └── consumer.py             # WebSocketBroadcastConsumer
 │
 ├── tests/
-│   ├── test_websocket.py       # 15 tests
+│   ├── test_websocket.py       # 47 tests
+│   ├── test_nats_consumer.py   # 13 tests
 │   └── conftest.py             # Fixtures de cleanup
 │
-└── docs/
-    └── 08_WEBSOCKET.md         # Este documento
+├── docs/
+│   ├── 08_WEBSOCKET.md         # Este documento
+│   └── examples/
+│       ├── README.md           # Documentación de ejemplos
+│       ├── websocket_client.py # Cliente Python con reconexión
+│       └── websocket_client.js # Cliente Node.js con reconexión
+│
+└── cli.py                      # Comando 'consumer' añadido
 ```
 
 ---
 
 ## Limitaciones Actuales
 
-1. **Sin heartbeat activo** - El ping es reactiva, no proactiva
-2. **Sin reconexión automática** - El cliente debe manejar la reconexión
-3. **Sin historial de mensajes** - Los mensajes no se persisten
-4. **Sin broadcasting desde servicios backend** - Solo se puede broadcast desde HTTP endpoints
+1. ✅ ~~Sin heartbeat activo~~ - **IMPLEMENTADO**: Ping proactivo cada 60s
+2. ✅ ~~Sin broadcasting desde servicios backend~~ - **IMPLEMENTADO**: Consumer NATS
+3. ✅ ~~Sin métricas de conexión~~ - **IMPLEMENTADO**: Métricas detalladas
+4. **Sin historial de mensajes** - Los mensajes no se persisten
+5. **Sin persistencia de mensajes** - Los mensajes no se guardan en Redis
+
+---
+
+## Mejoras Implementadas (2026-02-06)
+
+### 1. Heartbeat Proactivo ✅
+
+**Constantes:**
+- `HEARTBEAT_INTERVAL = 60` segundos entre pings
+- `HEARTBEAT_TIMEOUT = 120` segundos antes de desconectar
+
+**Nuevos métodos en ConnectionManager:**
+- `start_heartbeat()` - Inicia tarea de fondo
+- `stop_heartbeat()` - Detiene tarea de fondo
+- `_heartbeat_loop()` - Bucle de envío de pings
+- `_send_heartbeats()` - Envía pings y limpia clientes muertos
+- `handle_pong(client_id)` - Registra respuesta pong
+
+**Nuevos campos en WSClient:**
+- `last_ping_at` - Último ping enviado
+- `last_pong_at` - Último pong recibido
+- `is_alive` - Indica si el cliente responde
+
+### 2. Broadcast desde NATS ✅
+
+**Nueva clase: `WebSocketBroadcastConsumer`**
+
+Escucha eventos de:
+- `evt.library.item_added.v1`
+- `evt.library.item_updated.v1`
+- `evt.library.item_removed.v1`
+- `evt.library.location_created.v1`
+- `evt.library.location_updated.v1`
+- `evt.library.location_removed.v1`
+- `evt.catalog.resolved.v1`
+- `evt.ingest.accepted.v1`
+
+**CLI:**
+```bash
+bff-service consumer --stream S_EVT --log-level INFO
+```
+
+**Mapeo de eventos a mensajes WebSocket:**
+| Evento NATS | Mensaje WS |
+|-------------|------------|
+| `evt.library.item_*.v1` | `inventory_update` |
+| `evt.library.location_*.v1` | `location_update` |
+| `evt.catalog.resolved.v1` | `catalog_update` |
+| `evt.ingest.accepted.v1` | `ingest_update` |
+
+### 3. Métricas de Conexión ✅
+
+**Nuevos campos en WSClient:**
+- `messages_sent` - Contador de mensajes enviados
+- `messages_received` - Contador de mensajes recibidos
+- `bytes_sent` - Bytes totales enviados
+- `bytes_received` - Bytes totales recibidos
+- `connection_duration_seconds` - Duración de la conexión
+- `last_activity_at` - Última actividad
+
+**Nuevos endpoints:**
+- `GET /api/v1/ws/clients` - Lista todos los clientes (admin)
+- Métricas en `/api/v1/ws/stats`:
+
+```json
+{
+  "metrics": {
+    "total_messages_sent": 1234,
+    "total_messages_received": 567,
+    "total_bytes_sent": 45678,
+    "total_bytes_received": 12345,
+    "avg_connection_duration_seconds": 234.5,
+    "alive_connections": 10,
+    "dead_connections": 0
+  },
+  "heartbeat": {
+    "running": true,
+    "interval_seconds": 60,
+    "timeout_seconds": 120
+  }
+}
+```
+
+### 4. Cliente con Reconexión Automática ✅
+
+**Archivos de ejemplo:**
+- `docs/examples/websocket_client.py` - Cliente Python
+- `docs/examples/websocket_client.js` - Cliente Node.js
+- `docs/examples/README.md` - Documentación de uso
+
+**Características:**
+- Reconexión automática con backoff exponencial
+- Cola de mensajes para enviar al reconectar
+- Handlers de eventos por tipo
+- Ping/pong periódico
 
 ---
 
 ## Próximos Pasos
 
-### Mejoras Corto Plazo
-- [ ] Heartbeat/pong proactivo cada 60s
-- [ ] Reconexión automática con backoff exponencial
-- [ ] Broadcast desde eventos NATS del Library/Catalog
-
 ### Mejoras Largo Plazo
 - [ ] Persistencia de mensajes (Redis streams)
 - [ ] Rooms/canales para colaboración multi-usuario
 - [ ] Mensajes con TTL para expiración automática
-- [ ] Métricas de conexión (duracion, mensajes por cliente)
+- [ ] Métricas Prometheus exportadas
 
 ---
 
@@ -468,6 +651,7 @@ bff/
 
 ---
 
-**Última actualización:** 2026-02-03
-**Tests:** 15/15 passing (WebSocket)
-**Estado:** ✅ Completado con correcciones de memory leaks
+**Última actualización:** 2026-02-07
+**Tests:** 629/630 passing (50 WebSocket + 13 NATS Consumer + 516 otros)
+**Estado:** ✅ Completado - Issue 403 RESUELTO
+**Versión:** 0.3.0

@@ -243,7 +243,7 @@ async def test_ingest_pagination(
     # Get first page
     response = await ingest_client.get(
         "/ingest",
-        params={"limit": 5, "offset": 0},
+        params={"limit": 5, "page": 1},  # Use page (1-indexed) not offset
     )
 
     assert response.status_code == 200
@@ -252,7 +252,7 @@ async def test_ingest_pagination(
     # Get second page
     response = await ingest_client.get(
         "/ingest",
-        params={"limit": 5, "offset": 5},
+        params={"limit": 5, "page": 2},  # Use page (1-indexed) not offset
     )
 
     assert response.status_code == 200

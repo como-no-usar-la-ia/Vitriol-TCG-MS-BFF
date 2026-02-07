@@ -161,6 +161,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         Returns:
             Response with auth headers added
         """
+        # Skip authentication for WebSocket connections (handled at endpoint level)
+        # WebSocket scope has type='websocket'
+        if request.scope.get("type") == "websocket":
+            return await call_next(request)
+
         # Skip authentication for specified paths
         path = request.url.path
         if any(path.startswith(skip_path.rstrip("*")) for skip_path in self.skip_paths):

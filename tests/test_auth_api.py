@@ -121,6 +121,52 @@ async def test_app(db_session: AsyncSession):
         config_module.get_settings.cache_clear()
 
 
+@pytest_asyncio.fixture(scope="function")
+async def test_app_no_rate_limit(db_session: AsyncSession):
+    """Create test app with database integration and rate limiting DISABLED."""
+    from bff_service import config as config_module
+    from bff_service.db import session as db_session
+
+    # Clear settings cache
+    config_module.get_settings.cache_clear()
+
+    # Store original state
+    original_engine = db_session._engine
+    original_session_maker = db_session._async_session_maker
+
+    # Create a session maker function that returns our session
+    async def get_test_session_maker():
+        async def maker():
+            return db_session
+        return maker
+
+    # Set test database URL and DISABLE rate limiting
+    os.environ["BFF_DATABASE_URL"] = TEST_DATABASE_URL
+    os.environ["BFF_RATE_LIMIT_ENABLED"] = "false"
+
+    try:
+        # Clear module state
+        db_session._engine = None
+        db_session._async_session_maker = None
+
+        # Create the app - it will use our patched session maker
+        from bff_service.main import create_app
+        app = create_app()
+        yield app
+    finally:
+        # Restore original state
+        db_session._engine = original_engine
+        db_session._async_session_maker = original_session_maker
+        config_module.get_settings.cache_clear()
+
+
+@pytest.fixture(scope="function")
+def client_no_rate_limit(test_app_no_rate_limit) -> Generator[TestClient, None, None]:
+    """Create test client with rate limiting DISABLED."""
+    with TestClient(test_app_no_rate_limit) as tc:
+        yield tc
+
+
 @pytest.fixture(scope="function")
 def client(test_app) -> Generator[TestClient, None, None]:
     """Create test client."""
@@ -505,39 +551,56 @@ def test_get_me_invalid_token(client: TestClient):
 # ================================================================================
 
 
-def test_change_password_success(client: TestClient, test_user_data):
+def test_change_password_success(client_no_rate_limit: TestClient, test_user_data):
     """Test successful password change."""
-    # Register and login
-    client.post("/api/v1/auth/register", json=test_user_data)
+    # Mock the auth rate limiter to avoid rate limiting in this test
+    from bff_service.security.auth_rate_limit import set_auth_rate_limiter
+    from unittest.mock import MagicMock
 
-    login_data = {
-        "email": test_user_data["email"],
-        "password": test_user_data["password"],
-    }
-    login_response = client.post("/api/v1/auth/login", json=login_data)
-    tokens = login_response.json()
+    # Create a mock rate limiter that always allows requests
+    mock_rate_limiter = MagicMock()
+    mock_rate_limiter.check_rate_limit.return_value = (True, None)  # (allowed, error)
 
-    # Change password
-    password_data = {
-        "current_password": test_user_data["password"],
-        "new_password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
-    }
-    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    response = client.post("/api/v1/auth/change-password", json=password_data, headers=headers)
+    # Set the mock rate limiter
+    original_rate_limiter = set_auth_rate_limiter(mock_rate_limiter)
 
-    assert response.status_code == 204
+    try:
+        # Register and login
+        client_no_rate_limit.post("/api/v1/auth/register", json=test_user_data)
 
-    # Login with old password should fail
-    login_response2 = client.post("/api/v1/auth/login", json=login_data)
-    assert login_response2.status_code == 401
+        login_data = {
+            "email": test_user_data["email"],
+            "password": test_user_data["password"],
+        }
+        login_response = client_no_rate_limit.post("/api/v1/auth/login", json=login_data)
+        tokens = login_response.json()
 
-    # Login with new password should succeed
-    login_data_new = {
-        "email": test_user_data["email"],
-        "password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
-    }
-    login_response3 = client.post("/api/v1/auth/login", json=login_data_new)
-    assert login_response3.status_code == 200
+        # Change password
+        password_data = {
+            "current_password": test_user_data["password"],
+            "new_password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
+        }
+        headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+        response = client_no_rate_limit.post("/api/v1/auth/change-password", json=password_data, headers=headers)
+
+        assert response.status_code == 204
+
+        # Login with old password should fail
+        login_response2 = client_no_rate_limit.post("/api/v1/auth/login", json=login_data)
+        assert login_response2.status_code == 401
+
+        # Login with new password should succeed
+        login_data_new = {
+            "email": test_user_data["email"],
+            "password": "__REDACTADO_NEW_PASSWORD__",  # Strong password
+        }
+        login_response3 = client_no_rate_limit.post("/api/v1/auth/login", json=login_data_new)
+        assert login_response3.status_code == 200
+    finally:
+        # Restore original rate limiter
+        from bff_service.security.auth_rate_limit import _auth_rate_limiter
+        global _auth_rate_limiter
+        _auth_rate_limiter = original_rate_limiter
 
 
 def test_change_password_wrong_current(client: TestClient, test_user_data):

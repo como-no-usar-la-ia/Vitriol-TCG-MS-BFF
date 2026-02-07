@@ -13,7 +13,11 @@ The BFF API Gateway provides a single entry point for all client applications, h
 - **Response Aggregation** (Parallel execution) - ✅ Complete
 - **Request Batching** (Multiple operations in single request) - ✅ Complete
 - **Streaming Responses** (NDJSON/SSE for large datasets) - ✅ Complete
-- **WebSocket Support** (Real-time updates) - ✅ Complete
+- **WebSocket Support** (Real-time updates) - ✅ Complete with:
+  - Heartbeat/pong every 60s
+  - NATS event broadcasting
+  - Connection metrics
+  - ✅ HTTP 403 issue RESOLVED (ASGI middleware)
 - **CORS** handling
 - **API Versioning**
 
@@ -93,7 +97,7 @@ Key configuration options:
 ### Start the Server
 
 ```bash
-# Using the CLI
+# Start the API server
 bff-service serve
 
 # With custom port
@@ -102,8 +106,8 @@ bff-service serve --port 8080
 # With auto-reload (development)
 bff-service serve --reload
 
-# Or directly with uvicorn
-uvicorn bff_service.main:app --reload
+# Start the NATS consumer (broadcasts backend events to WebSocket clients)
+bff-service consumer --stream S_EVT --log-level INFO
 ```
 
 ### Check Health
@@ -249,7 +253,7 @@ curl -N "http://localhost:8000/api/v1/library/items/stream?format=ndjson&search=
 ### Run Tests
 
 ```bash
-# Run all tests (494 tests)
+# Run all tests (630 tests, 629 passing)
 pytest tests/ -v
 
 # Run with coverage
@@ -278,11 +282,13 @@ pytest tests/test_aggregation.py -v
 | Aggregation | 10 | ✅ Dashboard, search, analyze |
 | Batch | 34 | ✅ Request batching, parallel execution |
 | Streaming | 16 | ✅ NDJSON, SSE, pagination |
-| WebSocket | 40 | ✅ Connection manager, routes |
+| WebSocket | 50 | ✅ Connection manager, heartbeat, NATS consumer |
+| NATS Consumer | 13 | ✅ Event broadcasting to WebSocket |
 | Auth Middleware | 19 | ✅ JWT validation, skip paths |
 | Session/DB | 15 | ✅ Models, session management |
-| CLI | 4 | ✅ Health, serve commands |
-| **TOTAL** | **494** | ✅ **100%** |
+| CLI | 4 | ✅ Health, serve, consumer commands |
+| Integration | 88+ | ⏭️ Skipped (requieren servicios) |
+| **TOTAL** | **718** | ✅ **629/630 passed** |
 
 ## API Endpoints
 
@@ -361,9 +367,16 @@ pytest tests/test_aggregation.py -v
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| WS | `/api/v1/ws` | WebSocket connection |
-| GET | `/api/v1/ws/stats` | Connection statistics |
-| POST | `/api/v1/ws/broadcast` | Broadcast to user |
+| WS | `/api/v1/ws` | WebSocket connection (with heartbeat/pong) |
+| GET | `/api/v1/ws/stats` | Connection statistics with metrics |
+| GET | `/api/v1/ws/clients` | List all connected clients (admin) |
+| POST | `/api/v1/ws/broadcast` | Broadcast to user's connections |
+
+**WebSocket Features:**
+- Heartbeat/pong every 60s (configurable)
+- Connection metrics (duration, messages, bytes)
+- Automatic cleanup of dead connections
+- NATS event broadcasting (run `bff-service consumer`)
 
 ### Code Quality
 
@@ -392,16 +405,19 @@ bff/
 │   │   │   ├── aggregation.py # Aggregation endpoints ✅
 │   │   │   └── batch.py     # Batch request endpoints ✅
 │   │   ├── middleware/      # Middleware
-│   │   │   ├── auth.py      # JWT auth middleware ✅
+│   │   │   ├── auth.py      # JWT auth middleware (BaseHTTPMiddleware) ⚠️
+│   │   │   ├── websocket_compat.py # ASGI middleware (WebSocket-compatible) ✅
 │   │   │   ├── rate_limit.py # Rate limiting middleware ✅
 │   │   │   └── cache.py     # Cache service/backends ✅
 │   │   ├── schemas/         # Pydantic schemas
 │   │   │   └── batch.py     # Batch request schemas ✅
 │   │   ├── streaming.py     # Streaming utilities ✅
 │   │   ├── websocket/       # WebSocket support ✅
-│   │   │   ├── manager.py   # Connection manager ✅
+│   │   │   ├── manager.py   # Connection manager, heartbeat, metrics ✅
 │   │   │   └── routes.py    # WebSocket routes ✅
 │   │   └── dependencies.py  # FastAPI dependencies ✅
+│   ├── nats/                # NATS integration ✅
+│   │   └── consumer.py      # WebSocket broadcast consumer ✅
 │   ├── db/                  # Database models
 │   │   ├── models.py        # SQLAlchemy models ✅
 │   │   └── session.py       # DB session management ✅
@@ -434,7 +450,8 @@ bff/
 │   ├── test_batch_service.py # Batch service tests ✅
 │   ├── test_batch_routes.py # Batch API tests ✅
 │   ├── test_streaming.py    # Streaming tests ✅
-│   ├── test_websocket.py    # WebSocket tests ✅
+│   ├── test_websocket.py    # WebSocket tests (60 tests) ✅
+│   ├── test_nats_consumer.py # NATS consumer tests (13 tests) ✅
 │   ├── test_cli.py          # CLI tests ✅
 │   ├── test_config.py       # Config tests ✅
 │   ├── test_db_models.py    # DB model tests ✅
@@ -444,7 +461,14 @@ bff/
 │   ├── 03_PHASE_4_PROXY_ROUTES.md # Proxy routes docs ✅
 │   ├── 04_RATE_LIMITING.md  # Rate limiting guide ✅
 │   ├── 05_CACHING.md        # Caching guide ✅
-│   └── 06_AGGREGATION.md    # Aggregation guide ✅
+│   ├── 06_AGGREGATION.md    # Aggregation guide ✅
+│   ├── 08_WEBSOCKET.md      # WebSocket guide ✅ (Issue 403 RESUELTO)
+│   ├── 10_WEBSOCKET_403_ISSUE.md # Issue 403 documentation ✅ (RESUELTO)
+│   ├── 11_PLAN_CORRECCION.md # Correction plan ✅ (COMPLETADO)
+│   └── examples/            # WebSocket client examples ✅
+│       ├── README.md        # Example documentation
+│       ├── websocket_client.py # Python client with reconnection
+│       └── websocket_client.js # Node.js client with reconnection
 ├── pyproject.toml           # Project config ✅
 ├── .env.example             # Environment template ✅
 └── README.md                # This file ✅

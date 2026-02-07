@@ -1,5 +1,143 @@
 # BFF API Gateway - Changelog 2026-02-06
 
+## Mejoras WebSocket - Heartbeat, NATS Broadcast y Métricas
+
+### Nuevas Características
+
+#### 1. Heartbeat Proactivo
+
+**Nuevas constantes:**
+- `HEARTBEAT_INTERVAL = 60` segundos entre pings
+- `HEARTBEAT_TIMEOUT = 120` segundos antes de desconectar clientes muertos
+
+**ConnectionManager (`src/bff_service/api/websocket/manager.py`):**
+- Nuevo método `start_heartbeat()` - Inicia tarea de background para envío de pings
+- Nuevo método `stop_heartbeat()` - Detiene tarea de heartbeat
+- Nuevo método `_heartbeat_loop()` - Bucle de envío periódico de pings
+- Nuevo método `_send_heartbeats()` - Envía pings y limpia clientes no responsivos
+- Nuevo método `handle_pong(client_id)` - Registra respuesta pong del cliente
+
+**WSClient mejorado:**
+- Nuevo campo `last_ping_at` - Timestamp del último ping enviado
+- Nuevo campo `last_pong_at` - Timestamp del último pong recibido
+- Nuevo campo `is_alive` (property) - Indica si el cliente está respondiendo
+- Método `send()` ahora devuelve `bool` en lugar de lanzar excepción
+- Método `record_pong()` - Registra respuesta pong
+
+**routes.py mejorado:**
+- Nuevo handler para mensaje tipo `pong`
+- Registro de mensajes recibidos en `WSClient.record_message_received()`
+- Timeout de receive reducido con `asyncio.wait_for()`
+
+#### 2. Broadcast desde Eventos NATS
+
+**Nueva clase: `WebSocketBroadcastConsumer` (`src/bff_service/nats/consumer.py`)**
+
+Consumer NATS que escucha eventos de backend y los retransmite a clientes WebSocket:
+
+- Eventos procesados:
+  - `evt.library.item_added.v1` → `inventory_update`
+  - `evt.library.item_updated.v1` → `inventory_update`
+  - `evt.library.item_removed.v1` → `inventory_update`
+  - `evt.library.location_created.v1` → `location_update`
+  - `evt.library.location_updated.v1` → `location_update`
+  - `evt.library.location_removed.v1` → `location_update`
+  - `evt.catalog.resolved.v1` → `catalog_update`
+  - `evt.ingest.accepted.v1` → `ingest_update`
+
+**CLI actualizado:**
+- Nuevo comando `bff-service consumer` para iniciar el consumer NATS
+- Opciones: `--stream`, `--log-level`
+
+#### 3. Métricas de Conexión
+
+**WSClient mejorado:**
+- Nuevo campo `messages_sent` - Contador de mensajes enviados al cliente
+- Nuevo campo `messages_received` - Contador de mensajes recibidos del cliente
+- Nuevo campo `bytes_sent` - Total de bytes enviados
+- Nuevo campo `bytes_received` - Total de bytes recibidos
+- Nueva property `connection_duration_seconds` - Duración de la conexión en segundos
+- Método `to_dict()` - Convierte cliente a dict con todas las métricas
+
+**ConnectionManager mejorado:**
+- Nuevo método `get_all_client_info()` - Lista info de todos los clientes
+- Método `get_connection_info()` - Ahora usa `WSClient.to_dict()`
+- Método `get_stats()` - Incluye sección `metrics` con:
+  - `total_messages_sent`
+  - `total_messages_received`
+  - `total_bytes_sent`
+  - `total_bytes_received`
+  - `avg_connection_duration_seconds`
+  - `alive_connections`
+  - `dead_connections`
+  - `heartbeat` (interval, timeout, running)
+
+**Nuevos endpoints HTTP:**
+- `GET /api/v1/ws/clients` - Lista info detallada de todos los clientes (admin)
+- `GET /api/v1/ws/stats` - Incluye métricas agregadas
+
+#### 4. Ejemplos de Cliente con Reconexión Automática
+
+**Nuevos archivos en `docs/examples/`:**
+- `websocket_client.py` - Cliente Python con:
+  - Reconexión automática con backoff exponencial
+  - Cola de mensajes para offline
+  - Handlers de eventos por tipo
+  - Ping/pong keep-alive
+
+- `websocket_client.js` - Cliente Node.js con las mismas características
+- `README.md` - Documentación de uso
+
+### Tests
+
+**Nuevos tests en `tests/test_websocket.py`:**
+- 47 tests (antes: 15)
+- Tests para heartbeat, métricas, pong handling
+
+**Nuevos tests en `tests/test_nats_consumer.py`:**
+- 13 tests para el consumer NATS
+- Tests de procesamiento de eventos
+- Tests de conversión de eventos a mensajes WebSocket
+
+**Total:** 60 tests para WebSocket/NATS (47 + 13)
+
+### Archivos Modificados/Añadidos
+
+```
+src/bff_service/
+├── api/websocket/
+│   ├── __init__.py          # Exporta nuevas constantes
+│   ├── manager.py           # Heartbeat, métricas
+│   └── routes.py            # Handler pong, registro de mensajes
+├── nats/
+│   ├── __init__.py          # Nuevo módulo
+│   └── consumer.py          # Nuevo: WebSocketBroadcastConsumer
+└── cli.py                   # Comando 'consumer' añadido
+
+tests/
+├── test_websocket.py        # Actualizado con nuevos tests
+└── test_nats_consumer.py    # Nuevo: 13 tests
+
+docs/
+├── 08_WEBSOCKET.md          # Actualizado con nuevas features
+└── examples/
+    ├── README.md            # Nuevo
+    ├── websocket_client.py  # Nuevo
+    └── websocket_client.js  # Nuevo
+```
+
+### Resultados
+
+| Antes | Después |
+|-------|---------|
+| 15/15 tests WebSocket | **60/60 tests** (47 WS + 13 NATS) ✅ |
+| Sin heartbeat | Heartbeat cada 60s ✅ |
+| Sin métricas | Métricas detalladas ✅ |
+| Sin broadcast NATS | Consumer NATS ✅ |
+| Sin ejemplos cliente | Python + Node.js ✅ |
+
+---
+
 ## Correcciones para Compatibilidad con Search Service
 
 ### Contexto

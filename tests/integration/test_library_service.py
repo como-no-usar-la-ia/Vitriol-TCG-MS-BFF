@@ -427,11 +427,14 @@ async def test_library_health_endpoint(
 async def test_library_metrics_endpoint(
     library_client: AsyncClient,
 ):
-    """Test Library Service metrics endpoint."""
+    """Test Library Service metrics endpoint (Prometheus format)."""
     response = await library_client.get("/metrics")
 
     assert response.status_code == 200
-    data = response.json()
+    # Prometheus metrics are in plain text format, not JSON
+    metrics_text = response.text
 
-    # Metrics should contain various keys
-    assert isinstance(data, dict)
+    # Should contain Prometheus metric format markers
+    assert "# HELP" in metrics_text or "# TYPE" in metrics_text
+    # Should contain some metric data
+    assert "python_" in metrics_text or "process_" in metrics_text

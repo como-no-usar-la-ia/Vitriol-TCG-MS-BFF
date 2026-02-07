@@ -115,8 +115,9 @@ class TestWSClient:
             connected_at=datetime.now(UTC),
         )
 
-        with pytest.raises(Exception, match="Connection closed"):
-            await client.send({"type": "test"})
+        # send() now returns False on failure instead of raising
+        result = await client.send({"type": "test"})
+        assert result is False
 
 
 # ================================================================================

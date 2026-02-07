@@ -1,11 +1,12 @@
 """WebSocket connection manager for real-time updates.
 
 Manages WebSocket connections, broadcasts messages to connected clients,
-and handles connection lifecycle.
+and handles connection lifecycle with proactive heartbeat and metrics.
 """
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -19,10 +20,14 @@ from bff_service.api.dependencies import CurrentUser
 
 logger = get_logger(__name__)
 
+# Heartbeat configuration
+HEARTBEAT_INTERVAL = 60  # seconds between pings
+HEARTBEAT_TIMEOUT = 120  # seconds before disconnecting unresponsive client
+
 
 @dataclass
 class WSClient:
-    """WebSocket client connection."""
+    """WebSocket client connection with metrics tracking."""
 
     id: str
     websocket: WebSocket
@@ -31,14 +36,49 @@ class WSClient:
     connected_at: datetime
     subscriptions: set[str] = field(default_factory=set)
 
-    async def send(self, data: dict[str, Any]) -> None:
+    # Connection metrics
+    messages_sent: int = 0
+    messages_received: int = 0
+    bytes_sent: int = 0
+    bytes_received: int = 0
+
+    # Heartbeat tracking
+    last_ping_at: float | None = None
+    last_pong_at: float | None = None
+    last_activity_at: float | None = None
+
+    @property
+    def connection_duration_seconds(self) -> float:
+        """Get connection duration in seconds."""
+        return time.time() - self.connected_at.timestamp()
+
+    @property
+    def is_alive(self) -> bool:
+        """Check if client is responsive (pong within timeout)."""
+        if self.last_pong_at is None:
+            # No pong yet, check connection age
+            return self.connection_duration_seconds < HEARTBEAT_TIMEOUT
+        return (time.time() - self.last_pong_at) < HEARTBEAT_TIMEOUT
+
+    async def send(self, data: dict[str, Any]) -> bool:
         """Send JSON data to client.
 
         Args:
             data: Data to send
+
+        Returns:
+            True if sent successfully, False otherwise
         """
         try:
-            await self.websocket.send_text(json.dumps(data))
+            message = json.dumps(data)
+            await self.websocket.send_text(message)
+
+            # Update metrics
+            self.messages_sent += 1
+            self.bytes_sent += len(message.encode())
+            self.last_activity_at = time.time()
+
+            return True
         except Exception as e:
             logger.warning(
                 "Failed to send to WebSocket client",
@@ -46,7 +86,42 @@ class WSClient:
                 user_id=self.user_id,
                 error=str(e),
             )
-            raise
+            return False
+
+    def record_message_received(self, message: str) -> None:
+        """Record received message metrics.
+
+        Args:
+            message: Raw message received
+        """
+        self.messages_received += 1
+        self.bytes_received += len(message.encode())
+        self.last_activity_at = time.time()
+
+    def record_pong(self) -> None:
+        """Record a pong response from client."""
+        self.last_pong_at = time.time()
+        self.last_activity_at = time.time()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert client to dictionary representation.
+
+        Returns:
+            Dictionary with client info
+        """
+        return {
+            "client_id": self.id,
+            "user_id": self.user_id,
+            "tenant_id": self.tenant_id,
+            "connected_at": self.connected_at.isoformat(),
+            "connection_duration_seconds": round(self.connection_duration_seconds, 2),
+            "subscriptions": list(self.subscriptions),
+            "messages_sent": self.messages_sent,
+            "messages_received": self.messages_received,
+            "bytes_sent": self.bytes_sent,
+            "bytes_received": self.bytes_received,
+            "is_alive": self.is_alive,
+        }
 
 
 class ConnectionManager:
@@ -56,6 +131,11 @@ class ConnectionManager:
     - All active connections
     - User-specific connections (for multi-client sync)
     - Topic-based subscriptions
+
+    Features:
+    - Proactive heartbeat/pong for connection health
+    - Connection metrics (duration, messages, bytes)
+    - Automatic cleanup of dead connections
     """
 
     def __init__(self) -> None:
@@ -68,6 +148,105 @@ class ConnectionManager:
 
         # Topic subscriptions (topic -> set of connection_ids)
         self._topic_subscriptions: dict[str, set[str]] = {}
+
+        # Heartbeat task
+        self._heartbeat_task: asyncio.Task[None] | None = None
+        self._heartbeat_running = False
+
+    async def start_heartbeat(self) -> None:
+        """Start the heartbeat background task.
+
+        Sends periodic pings to all clients and disconnects unresponsive ones.
+        """
+        if self._heartbeat_running:
+            return
+
+        self._heartbeat_running = True
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+        logger.info("WebSocket heartbeat task started")
+
+    async def stop_heartbeat(self) -> None:
+        """Stop the heartbeat background task."""
+        self._heartbeat_running = False
+        if self._heartbeat_task:
+            self._heartbeat_task.cancel()
+            try:
+                await self._heartbeat_task
+            except asyncio.CancelledError:
+                pass
+            self._heartbeat_task = None
+        logger.info("WebSocket heartbeat task stopped")
+
+    async def _heartbeat_loop(self) -> None:
+        """Background task that sends periodic pings to all clients.
+
+        Runs until _heartbeat_running is set to False.
+        """
+        while self._heartbeat_running:
+            try:
+                await asyncio.sleep(HEARTBEAT_INTERVAL)
+                await self._send_heartbeats()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error("Error in heartbeat loop", error=str(e))
+
+    async def _send_heartbeats(self) -> None:
+        """Send ping to all connected clients and cleanup dead ones.
+
+        Clients that don't respond within HEARTBEAT_TIMEOUT are disconnected.
+        """
+        if not self._connections:
+            return
+
+        dead_clients: list[str] = []
+        now = time.time()
+
+        for client_id, client in list(self._connections.items()):
+            # Check if client is responsive
+            if client.last_pong_at is not None:
+                if (now - client.last_pong_at) > HEARTBEAT_TIMEOUT:
+                    dead_clients.append(client_id)
+                    continue
+            elif client.connection_duration_seconds > HEARTBEAT_TIMEOUT:
+                # Never sent a pong and connected too long
+                dead_clients.append(client_id)
+                continue
+
+            # Send ping
+            try:
+                ping_data = {
+                    "type": "ping",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                }
+                success = await client.send(ping_data)
+                if success:
+                    client.last_ping_at = now
+                else:
+                    dead_clients.append(client_id)
+            except Exception as e:
+                logger.warning(
+                    "Failed to send heartbeat ping",
+                    client_id=client_id,
+                    error=str(e),
+                )
+                dead_clients.append(client_id)
+
+        # Cleanup dead clients
+        for client_id in dead_clients:
+            logger.info(
+                "Disconnecting unresponsive WebSocket client",
+                client_id=client_id,
+                reason="heartbeat_timeout",
+            )
+            await self.disconnect(client_id)
+
+        if dead_clients:
+            logger.info(
+                "Heartbeat cleanup completed",
+                dead_clients_count=len(dead_clients),
+                remaining_connections=self.active_connections,
+            )
 
     @property
     def active_connections(self) -> int:
@@ -97,12 +276,14 @@ class ConnectionManager:
 
         # Create client instance
         client_id = str(uuid4())
+        now = time.time()
         client = WSClient(
             id=client_id,
             websocket=websocket,
             user_id=str(user.user_id),
             tenant_id=str(user.tenant_id),
             connected_at=datetime.now(UTC),
+            last_activity_at=now,
         )
 
         # Register connection
@@ -113,6 +294,10 @@ class ConnectionManager:
         if user_id_str not in self._user_connections:
             self._user_connections[user_id_str] = set()
         self._user_connections[user_id_str].add(client_id)
+
+        # Start heartbeat if not running
+        if not self._heartbeat_running:
+            await self.start_heartbeat()
 
         logger.info(
             "WebSocket client connected",
@@ -127,6 +312,7 @@ class ConnectionManager:
                 "type": "connected",
                 "client_id": client_id,
                 "connected_at": client.connected_at.isoformat(),
+                "heartbeat_interval": HEARTBEAT_INTERVAL,
             }
         )
 
@@ -157,11 +343,18 @@ class ConnectionManager:
         for topic_subs in self._topic_subscriptions.values():
             topic_subs.discard(client_id)
 
+        # Stop heartbeat if no connections left
+        if self.active_connections == 0 and self._heartbeat_running:
+            await self.stop_heartbeat()
+
         logger.info(
             "WebSocket client disconnected",
             client_id=client_id,
             user_id=user_id,
             remaining_connections=self.active_connections,
+            connection_duration_seconds=round(client.connection_duration_seconds, 2),
+            messages_sent=client.messages_sent,
+            messages_received=client.messages_received,
         )
 
     def subscribe(self, client_id: str, topic: str) -> None:
@@ -232,17 +425,10 @@ class ConnectionManager:
         if not client:
             return False
 
-        try:
-            await client.send(data)
-            return True
-        except Exception as e:
-            logger.warning(
-                "Failed to send to client",
-                client_id=client_id,
-                error=str(e),
-            )
+        success = await client.send(data)
+        if not success:
             await self.disconnect(client_id)
-            return False
+        return success
 
     async def broadcast_to_user(
         self, user_id: str, data: dict[str, Any], exclude_client: str | None = None
@@ -355,7 +541,7 @@ class ConnectionManager:
         return list(self._user_connections.get(str(user_id), set()))
 
     def get_connection_info(self, client_id: str) -> dict[str, Any] | None:
-        """Get information about a connection.
+        """Get information about a connection including metrics.
 
         Args:
             client_id: Client connection ID
@@ -367,20 +553,27 @@ class ConnectionManager:
         if not client:
             return None
 
-        return {
-            "client_id": client.id,
-            "user_id": client.user_id,
-            "tenant_id": client.tenant_id,
-            "connected_at": client.connected_at.isoformat(),
-            "subscriptions": list(client.subscriptions),
-        }
+        return client.to_dict()
 
     def get_stats(self) -> dict[str, Any]:
-        """Get connection manager statistics.
+        """Get connection manager statistics including metrics.
 
         Returns:
-            Statistics dictionary
+            Statistics dictionary with aggregated metrics
         """
+        # Calculate aggregated metrics
+        total_messages_sent = sum(c.messages_sent for c in self._connections.values())
+        total_messages_received = sum(c.messages_received for c in self._connections.values())
+        total_bytes_sent = sum(c.bytes_sent for c in self._connections.values())
+        total_bytes_received = sum(c.bytes_received for c in self._connections.values())
+
+        # Calculate connection durations
+        durations = [c.connection_duration_seconds for c in self._connections.values()]
+        avg_duration = sum(durations) / len(durations) if durations else 0
+
+        # Count alive connections
+        alive_count = sum(1 for c in self._connections.values() if c.is_alive)
+
         return {
             "total_connections": self.active_connections,
             "total_users": len(self._user_connections),
@@ -391,7 +584,47 @@ class ConnectionManager:
             "subscribers_per_topic": {
                 topic: len(subs) for topic, subs in self._topic_subscriptions.items()
             },
+            # New metrics
+            "metrics": {
+                "total_messages_sent": total_messages_sent,
+                "total_messages_received": total_messages_received,
+                "total_bytes_sent": total_bytes_sent,
+                "total_bytes_received": total_bytes_received,
+                "avg_connection_duration_seconds": round(avg_duration, 2),
+                "alive_connections": alive_count,
+                "dead_connections": self.active_connections - alive_count,
+            },
+            "heartbeat": {
+                "running": self._heartbeat_running,
+                "interval_seconds": HEARTBEAT_INTERVAL,
+                "timeout_seconds": HEARTBEAT_TIMEOUT,
+            },
         }
+
+    def get_all_client_info(self) -> list[dict[str, Any]]:
+        """Get info for all connected clients.
+
+        Returns:
+            List of client info dictionaries
+        """
+        return [client.to_dict() for client in self._connections.values()]
+
+    async def handle_pong(self, client_id: str) -> None:
+        """Handle a pong message from a client.
+
+        Args:
+            client_id: Client connection ID
+        """
+        client = self._connections.get(client_id)
+        if client:
+            client.record_pong()
+            logger.debug(
+                "Received pong from client",
+                client_id=client_id,
+                latency_ms=round(
+                    (time.time() - client.last_ping_at) * 1000, 2
+                ) if client.last_ping_at else None,
+            )
 
 
 # Global connection manager instance
@@ -422,4 +655,11 @@ def reset_connection_manager() -> None:
     _manager = None
 
 
-__all__ = ["ConnectionManager", "WSClient", "get_connection_manager", "reset_connection_manager"]
+__all__ = [
+    "ConnectionManager",
+    "WSClient",
+    "get_connection_manager",
+    "reset_connection_manager",
+    "HEARTBEAT_INTERVAL",
+    "HEARTBEAT_TIMEOUT",
+]

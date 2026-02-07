@@ -120,6 +120,11 @@ class PayloadSizeMiddleware(BaseHTTPMiddleware):
         Returns:
             HTTP response or 413 if payload too large
         """
+        # Skip payload size checks for WebSocket connections
+        # WebSocket scope has type='websocket'
+        if request.scope.get("type") == "websocket":
+            return await call_next(request)
+
         limit = self._get_limit_for_request(request)
 
         # Zero limit means no body allowed
