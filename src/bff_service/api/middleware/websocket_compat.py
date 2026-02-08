@@ -64,7 +64,14 @@ class JWTAuthMiddlewareASGI:
 
         # Normalize paths (ensure they start with /)
         self.skip_paths = [p if p.startswith("/") else f"/{p}" for p in skip_paths]
-        self._jwt_service = get_jwt_service()
+        try:
+            self._jwt_service = get_jwt_service()
+        except Exception as e:
+            # If JWT service fails to initialize, log but continue
+            # WebSocket endpoints will handle their own auth
+            import warnings
+            warnings.warn(f"JWT service initialization failed: {e}. WebSocket endpoints will handle their own auth.")
+            self._jwt_service = None
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access to the wrapped app.

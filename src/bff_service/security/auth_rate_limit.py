@@ -134,7 +134,7 @@ class AuthRateLimiter:
         max_attempts_per_email: int = 5,
         window_seconds: int = 900,  # 15 minutes
         lockout_seconds: int = 3600,  # 1 hour
-        cleanup_interval: int = 100,
+        cleanup_interval: int | None = None,
     ) -> None:
         """Initialize authentication rate limiter.
 
@@ -143,13 +143,17 @@ class AuthRateLimiter:
             max_attempts_per_email: Max failed attempts per email per window
             window_seconds: Time window for attempt tracking
             lockout_seconds: Duration of temporary lockout
-            cleanup_interval: Attempts between cleanup runs
+            cleanup_interval: Attempts between cleanup runs (default from BFF settings)
         """
+        from bff_service.config import get_settings
+
+        settings = get_settings()
+
         self._max_attempts_per_ip = max_attempts_per_ip
         self._max_attempts_per_email = max_attempts_per_email
         self._window_seconds = window_seconds
         self._lockout_seconds = lockout_seconds
-        self._cleanup_interval = cleanup_interval
+        self._cleanup_interval = cleanup_interval if cleanup_interval is not None else settings.auth_rate_limit_cleanup_interval
 
         # Track attempts per IP and email
         self._trackers: defaultdict[str, AttemptTracker] = defaultdict(
@@ -401,10 +405,25 @@ _auth_rate_limiter: AuthRateLimiter | None = None
 
 
 def get_auth_rate_limiter() -> AuthRateLimiter:
-    """Get the global auth rate limiter instance."""
+    """Get the global auth rate limiter instance.
+
+    Reads limits from BFF settings (configurable via env vars):
+    - BFF_AUTH_RATE_LIMIT_MAX_PER_IP (default 10)
+    - BFF_AUTH_RATE_LIMIT_MAX_PER_EMAIL (default 5)
+    - BFF_AUTH_RATE_LIMIT_WINDOW_SECONDS (default 900)
+    - BFF_AUTH_RATE_LIMIT_LOCKOUT_SECONDS (default 3600)
+    """
     global _auth_rate_limiter
     if _auth_rate_limiter is None:
-        _auth_rate_limiter = AuthRateLimiter()
+        from bff_service.config import get_settings
+
+        settings = get_settings()
+        _auth_rate_limiter = AuthRateLimiter(
+            max_attempts_per_ip=settings.auth_rate_limit_max_per_ip,
+            max_attempts_per_email=settings.auth_rate_limit_max_per_email,
+            window_seconds=settings.auth_rate_limit_window_seconds,
+            lockout_seconds=settings.auth_rate_limit_lockout_seconds,
+        )
     return _auth_rate_limiter
 
 

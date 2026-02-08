@@ -55,6 +55,13 @@ dependencies = [
     "structlog>=24.1.0",
     "prometheus-client>=0.21.0",
 
+    # Observability - OpenTelemetry (Distributed Tracing)
+    "opentelemetry-api>=1.22.0",
+    "opentelemetry-sdk>=1.22.0",
+    "opentelemetry-instrumentation-fastapi>=0.43b0",
+    "opentelemetry-instrumentation-httpx>=0.43b0",
+    "opentelemetry-exporter-otlp>=1.22.0",
+
     # Redis (for future phases - rate limiting, cache)
     "redis>=5.0.1",
 ]

@@ -17,13 +17,17 @@ Headers added:
 - Referrer-Policy: Controls referrer information
 - Permissions-Policy: Controls browser features
 - Cross-Origin-* headers: Advanced cross-origin protections
+
+Raw ASGI implementation to support WebSocket connections.
 """
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import Request, Response
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+if TYPE_CHECKING:
+    from bff_service.config import Settings
 
 
 class SecurityHeadersConfig:
@@ -121,8 +125,50 @@ class SecurityHeadersConfig:
             )
         self.permissions_policy = permissions_policy
 
+    @classmethod
+    def from_settings(cls, settings: "Settings", environment: str = "production") -> "SecurityHeadersConfig":
+        """Create SecurityHeadersConfig from BFF Settings.
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+        Args:
+            settings: BFF settings instance
+            environment: Environment name (production, staging, development)
+
+        Returns:
+            SecurityHeadersConfig with values from settings or appropriate defaults
+        """
+        # Use settings values if provided, otherwise use environment-based defaults
+        if environment == "production":
+            hsts_max_age = settings.security_hsts_max_age
+            hsts_include_subdomains = settings.security_hsts_include_subdomains
+            hsts_preload = settings.security_hsts_preload
+            frame_options = settings.security_frame_options or "SAMEORIGIN"
+        elif environment == "staging":
+            hsts_max_age = min(settings.security_hsts_max_age, 86400)  # Max 1 day for staging
+            hsts_include_subdomains = False
+            hsts_preload = False
+            frame_options = settings.security_frame_options or "SAMEORIGIN"
+        else:  # development
+            hsts_max_age = 86400  # 1 day for dev
+            hsts_include_subdomains = False
+            hsts_preload = False
+            frame_options = settings.security_frame_options or "DENY"
+
+        return cls(
+            hsts_enabled=(environment in ("production", "staging")),
+            hsts_max_age=hsts_max_age,
+            hsts_include_subdomains=hsts_include_subdomains,
+            hsts_preload=hsts_preload,
+            csp_enabled=True,
+            csp_directives=settings.security_csp_directives,
+            frame_options=frame_options,
+            nosniff=True,
+            xss_protection=True,
+            referrer_policy="strict-origin-when-cross-origin",
+            permissions_policy=settings.security_permissions_policy,
+        )
+
+
+class SecurityHeadersMiddleware:
     """Middleware to add security headers to all responses.
 
     This middleware adds important security headers to help prevent:
@@ -131,6 +177,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - MIME type sniffing attacks
     - Information disclosure
     - Cross-site leaks
+
+    Raw ASGI implementation to support WebSocket connections.
 
     Example:
         app = FastAPI()
@@ -151,86 +199,104 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             environment: Environment name (production, staging, development)
                        In development, HSTS is disabled for HTTP
         """
-        super().__init__(app)
+        self.app = app
         self._config = config or SecurityHeadersConfig()
         self._environment = environment
 
-    async def dispatch(self, request: Request, call_next) -> Response:
-        """Process request and add security headers to response.
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """ASGI entry point.
 
         Args:
-            request: Incoming request
-            call_next: Next middleware/route handler
-
-        Returns:
-            Response with security headers added
+            scope: ASGI scope
+            receive: ASGI receive callable
+            send: ASGI send callable
         """
-        response: Response = await call_next(request)
+        # Pass through WebSocket and other non-HTTP connections directly
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
 
-        # X-Content-Type-Options: Prevents MIME sniffing
-        if self._config.nosniff:
-            response.headers["X-Content-Type-Options"] = "nosniff"
+        # For HTTP requests, wrap send to add headers
+        async def send_wrapper(message: dict) -> None:
+            """Wrapper to add security headers before sending response."""
+            if message.get("type") == "http.response.start":
+                # Add security headers to the response
+                headers = list(message.get("headers", []))
 
-        # X-Frame-Options: Prevents clickjacking
-        if self._config.frame_options:
-            response.headers["X-Frame-Options"] = self._config.frame_options
+                # Helper to add/replace header
+                def set_header(name: str, value: str) -> None:
+                    name_bytes = name.encode()
+                    # Remove existing header with same name
+                    headers[:] = [h for h in headers if h[0] != name_bytes]
+                    headers.append((name_bytes, value.encode()))
 
-        # X-XSS-Protection: Enables browser XSS filter
-        if self._config.xss_protection:
-            response.headers["X-XSS-Protection"] = "1; mode=block"
+                # X-Content-Type-Options: Prevents MIME sniffing
+                if self._config.nosniff:
+                    set_header("X-Content-Type-Options", "nosniff")
 
-        # Referrer-Policy: Controls referrer information
-        response.headers["Referrer-Policy"] = self._config.referrer_policy
+                # X-Frame-Options: Prevents clickjacking
+                if self._config.frame_options:
+                    set_header("X-Frame-Options", self._config.frame_options)
 
-        # Permissions-Policy: Controls browser features
-        if self._config.permissions_policy:
-            response.headers["Permissions-Policy"] = self._config.permissions_policy
+                # X-XSS-Protection: Enables browser XSS filter
+                if self._config.xss_protection:
+                    set_header("X-XSS-Protection", "1; mode=block")
 
-        # Content-Security-Policy: Controls resource loading
-        if self._config.csp_enabled:
-            response.headers["Content-Security-Policy"] = self._config.csp_directives
+                # Referrer-Policy: Controls referrer information
+                set_header("Referrer-Policy", self._config.referrer_policy)
 
-        # Cross-Origin-Opener-Policy: Controls cross-origin window access
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+                # Permissions-Policy: Controls browser features
+                if self._config.permissions_policy:
+                    set_header("Permissions-Policy", self._config.permissions_policy)
 
-        # Cross-Origin-Resource-Policy: Controls cross-origin resource access
-        response.headers["Cross-Origin-Resource-Policy"] = "same-site"
+                # Content-Security-Policy: Controls resource loading
+                if self._config.csp_enabled:
+                    set_header("Content-Security-Policy", self._config.csp_directives)
 
-        # HSTS: Only add in production/HTTPS environments
-        is_https = request.url.scheme == "https" or request.headers.get(
-            "X-Forwarded-Proto"
-        ) == "https"
-        if (
-            self._config.hsts_enabled
-            and is_https
-            and self._environment in ("production", "staging")
-        ):
-            hsts_value = f"max-age={self._config.hsts_max_age}"
-            if self._config.hsts_include_subdomains:
-                hsts_value += "; includeSubDomains"
-            if self._config.hsts_preload:
-                hsts_value += "; preload"
-            response.headers["Strict-Transport-Security"] = hsts_value
+                # Cross-Origin-Opener-Policy: Controls cross-origin window access
+                set_header("Cross-Origin-Opener-Policy", "same-origin")
 
-        # Cache-Control for API responses (prevent caching sensitive data)
-        # For non-GET requests, always prevent caching
-        if request.method.upper() != "GET":
-            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-            response.headers["Pragma"] = "no-cache"
+                # Cross-Origin-Resource-Policy: Controls cross-origin resource access
+                set_header("Cross-Origin-Resource-Policy", "same-site")
 
-        # Remove server information for security
-        # Note: Can't fully remove these headers as they may be set by the server
-        # But we can overwrite them with minimal information
-        try:
-            del response.headers["Server"]
-        except KeyError:
-            pass
-        try:
-            del response.headers["X-Powered-By"]
-        except KeyError:
-            pass
+                # HSTS: Only add in production/HTTPS environments
+                # Check if connection is HTTPS
+                is_https = False
+                for name, value in scope.get("headers", []):
+                    if name.decode().lower() == "x-forwarded-proto" and value.decode().lower() == "https":
+                        is_https = True
+                        break
+                    if name.decode().lower() == "scheme" and value.decode().lower() == "https":
+                        is_https = True
+                        break
 
-        return response
+                if (
+                    self._config.hsts_enabled
+                    and is_https
+                    and self._environment in ("production", "staging")
+                ):
+                    hsts_value = f"max-age={self._config.hsts_max_age}"
+                    if self._config.hsts_include_subdomains:
+                        hsts_value += "; includeSubDomains"
+                    if self._config.hsts_preload:
+                        hsts_value += "; preload"
+                    set_header("Strict-Transport-Security", hsts_value)
+
+                # Cache-Control for API responses (prevent caching sensitive data)
+                # For non-GET requests, always prevent caching
+                if scope.get("method", "").upper() != "GET":
+                    set_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                    set_header("Pragma", "no-cache")
+
+                # Remove server information for security
+                headers = [h for h in headers if h[0].decode() not in ("Server", "X-Powered-By")]
+
+                # Update message with modified headers
+                message["headers"] = headers
+
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 def get_default_security_config(environment: str = "production") -> SecurityHeadersConfig:

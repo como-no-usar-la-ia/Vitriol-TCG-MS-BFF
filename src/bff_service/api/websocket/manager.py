@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -18,11 +18,10 @@ from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser
 
-logger = get_logger(__name__)
+if TYPE_CHECKING:
+    from bff_service.config import Settings
 
-# Heartbeat configuration
-HEARTBEAT_INTERVAL = 60  # seconds between pings
-HEARTBEAT_TIMEOUT = 120  # seconds before disconnecting unresponsive client
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -55,10 +54,14 @@ class WSClient:
     @property
     def is_alive(self) -> bool:
         """Check if client is responsive (pong within timeout)."""
-        if self.last_pong_at is None:
-            # No pong yet, check connection age
-            return self.connection_duration_seconds < HEARTBEAT_TIMEOUT
-        return (time.time() - self.last_pong_at) < HEARTBEAT_TIMEOUT
+        # If we've received a pong recently, consider it alive
+        if self.last_pong_at is not None:
+            return (time.time() - self.last_pong_at) < 120  # 2 minutes default timeout
+        # No pong yet, check if recently active
+        if self.last_activity_at is not None:
+            return (time.time() - self.last_activity_at) < 120
+        # Connection established recently, assume alive
+        return self.connection_duration_seconds < 120
 
     async def send(self, data: dict[str, Any]) -> bool:
         """Send JSON data to client.
@@ -138,8 +141,12 @@ class ConnectionManager:
     - Automatic cleanup of dead connections
     """
 
-    def __init__(self) -> None:
-        """Initialize connection manager."""
+    def __init__(self, settings: "Settings | None" = None) -> None:
+        """Initialize connection manager.
+
+        Args:
+            settings: Optional BFF settings. If not provided, uses default heartbeat values.
+        """
         # All active connections
         self._connections: dict[str, WSClient] = {}
 
@@ -152,6 +159,15 @@ class ConnectionManager:
         # Heartbeat task
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._heartbeat_running = False
+
+        # Load heartbeat settings
+        if settings is not None:
+            self._heartbeat_interval = settings.ws_heartbeat_interval_seconds
+            self._heartbeat_timeout = settings.ws_heartbeat_timeout_seconds
+        else:
+            # Default values for backward compatibility
+            self._heartbeat_interval = 60
+            self._heartbeat_timeout = 120
 
     async def start_heartbeat(self) -> None:
         """Start the heartbeat background task.
@@ -184,7 +200,7 @@ class ConnectionManager:
         """
         while self._heartbeat_running:
             try:
-                await asyncio.sleep(HEARTBEAT_INTERVAL)
+                await asyncio.sleep(self._heartbeat_interval)
                 await self._send_heartbeats()
             except asyncio.CancelledError:
                 break
@@ -194,7 +210,7 @@ class ConnectionManager:
     async def _send_heartbeats(self) -> None:
         """Send ping to all connected clients and cleanup dead ones.
 
-        Clients that don't respond within HEARTBEAT_TIMEOUT are disconnected.
+        Clients that don't respond within self._heartbeat_timeout are disconnected.
         """
         if not self._connections:
             return
@@ -205,10 +221,10 @@ class ConnectionManager:
         for client_id, client in list(self._connections.items()):
             # Check if client is responsive
             if client.last_pong_at is not None:
-                if (now - client.last_pong_at) > HEARTBEAT_TIMEOUT:
+                if (now - client.last_pong_at) > self._heartbeat_timeout:
                     dead_clients.append(client_id)
                     continue
-            elif client.connection_duration_seconds > HEARTBEAT_TIMEOUT:
+            elif client.connection_duration_seconds > self._heartbeat_timeout:
                 # Never sent a pong and connected too long
                 dead_clients.append(client_id)
                 continue
@@ -312,7 +328,7 @@ class ConnectionManager:
                 "type": "connected",
                 "client_id": client_id,
                 "connected_at": client.connected_at.isoformat(),
-                "heartbeat_interval": HEARTBEAT_INTERVAL,
+                "heartbeat_interval": self._heartbeat_interval,
             }
         )
 
@@ -596,8 +612,8 @@ class ConnectionManager:
             },
             "heartbeat": {
                 "running": self._heartbeat_running,
-                "interval_seconds": HEARTBEAT_INTERVAL,
-                "timeout_seconds": HEARTBEAT_TIMEOUT,
+                "interval_seconds": self._heartbeat_interval,
+                "timeout_seconds": self._heartbeat_timeout,
             },
         }
 
@@ -631,15 +647,18 @@ class ConnectionManager:
 _manager: ConnectionManager | None = None
 
 
-def get_connection_manager() -> ConnectionManager:
+def get_connection_manager(settings: "Settings | None" = None) -> ConnectionManager:
     """Get the global connection manager instance.
+
+    Args:
+        settings: Optional BFF settings. Only used on first call to initialize.
 
     Returns:
         ConnectionManager singleton
     """
     global _manager
     if _manager is None:
-        _manager = ConnectionManager()
+        _manager = ConnectionManager(settings)
     return _manager
 
 
@@ -660,6 +679,4 @@ __all__ = [
     "WSClient",
     "get_connection_manager",
     "reset_connection_manager",
-    "HEARTBEAT_INTERVAL",
-    "HEARTBEAT_TIMEOUT",
 ]

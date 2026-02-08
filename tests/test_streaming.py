@@ -291,27 +291,163 @@ class TestStreamLibraryItemsEndpoint:
     """Tests for GET /api/v1/library/items/stream endpoint."""
 
     @pytest.mark.asyncio
-    async def test_stream_library_items_validation(self) -> None:
-        """Test streaming validation without full request."""
-        # These tests are skipped because TestClient doesn't properly handle
-        # streaming responses with mocked generators. The streaming utilities
-        # are tested in other test classes.
-        pytest.skip("TestClient streaming limitations")
+    async def test_stream_library_items_validation(
+        self, app_with_auth: FastAPI
+    ) -> None:
+        """Test streaming rejects invalid format parameter."""
+        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+
+        transport = ASGITransport(app=app_with_auth)
+        async with HttpxAsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.get(
+                "/api/v1/library/items/stream",
+                params={"format": "invalid"},
+            )
+            assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_stream_library_items_ndjson(self) -> None:
+    async def test_stream_library_items_ndjson(
+        self, app_with_auth: FastAPI
+    ) -> None:
         """Test streaming library items as NDJSON."""
-        pytest.skip("TestClient streaming limitations")
+        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+
+        mock_client = AsyncMock()
+
+        async def mock_stream_items(**kwargs):
+            yield {"id": "item1", "card_name": "Lightning Bolt"}
+            yield {"id": "item2", "card_name": "Black Lotus"}
+
+        mock_client.stream_items = mock_stream_items
+        mock_client.close = AsyncMock()
+
+        mock_settings = MagicMock()
+        mock_settings.streaming_enabled = True
+
+        with (
+            patch(
+                "bff_service.api.routes.library.LibraryServiceClient",
+                return_value=mock_client,
+            ),
+            patch(
+                "bff_service.api.routes.library.get_settings",
+                return_value=mock_settings,
+            ),
+        ):
+            transport = ASGITransport(app=app_with_auth)
+            async with HttpxAsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                response = await client.get(
+                    "/api/v1/library/items/stream",
+                    params={"format": "ndjson"},
+                )
+
+                assert response.status_code == 200
+                assert response.headers["content-type"] == "application/x-ndjson"
+
+                lines = [
+                    line
+                    for line in response.text.strip().split("\n")
+                    if line.strip()
+                ]
+                assert len(lines) == 2
+                assert '"item1"' in lines[0]
+                assert '"item2"' in lines[1]
 
     @pytest.mark.asyncio
-    async def test_stream_library_items_sse(self) -> None:
+    async def test_stream_library_items_sse(
+        self, app_with_auth: FastAPI
+    ) -> None:
         """Test streaming library items as SSE."""
-        pytest.skip("TestClient streaming limitations")
+        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+
+        mock_client = AsyncMock()
+
+        async def mock_stream_items(**kwargs):
+            yield {"id": "item1", "card_name": "Forest"}
+
+        mock_client.stream_items = mock_stream_items
+        mock_client.close = AsyncMock()
+
+        mock_settings = MagicMock()
+        mock_settings.streaming_enabled = True
+
+        with (
+            patch(
+                "bff_service.api.routes.library.LibraryServiceClient",
+                return_value=mock_client,
+            ),
+            patch(
+                "bff_service.api.routes.library.get_settings",
+                return_value=mock_settings,
+            ),
+        ):
+            transport = ASGITransport(app=app_with_auth)
+            async with HttpxAsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                response = await client.get(
+                    "/api/v1/library/items/stream",
+                    params={"format": "sse"},
+                )
+
+                assert response.status_code == 200
+                assert "text/event-stream" in response.headers["content-type"]
+                assert "event: item" in response.text
+                assert '"item1"' in response.text
 
     @pytest.mark.asyncio
-    async def test_stream_library_items_with_filters(self) -> None:
+    async def test_stream_library_items_with_filters(
+        self, app_with_auth: FastAPI
+    ) -> None:
         """Test streaming library items with filters."""
-        pytest.skip("TestClient streaming limitations")
+        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+
+        received_kwargs = {}
+        mock_client = AsyncMock()
+
+        async def mock_stream_items(**kwargs):
+            received_kwargs.update(kwargs)
+            yield {"id": "filtered1", "card_name": "Lightning Bolt"}
+
+        mock_client.stream_items = mock_stream_items
+        mock_client.close = AsyncMock()
+
+        mock_settings = MagicMock()
+        mock_settings.streaming_enabled = True
+
+        with (
+            patch(
+                "bff_service.api.routes.library.LibraryServiceClient",
+                return_value=mock_client,
+            ),
+            patch(
+                "bff_service.api.routes.library.get_settings",
+                return_value=mock_settings,
+            ),
+        ):
+            transport = ASGITransport(app=app_with_auth)
+            async with HttpxAsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                response = await client.get(
+                    "/api/v1/library/items/stream",
+                    params={
+                        "format": "ndjson",
+                        "search": "Lightning",
+                        "set_code": "LEA",
+                        "condition": "near_mint",
+                    },
+                )
+
+                assert response.status_code == 200
+                assert '"filtered1"' in response.text
+                assert received_kwargs.get("search") == "Lightning"
+                assert received_kwargs.get("set_code") == "LEA"
+                assert received_kwargs.get("condition") == "near_mint"
 
     @pytest.mark.asyncio
     async def test_stream_library_items_invalid_format(self) -> None:

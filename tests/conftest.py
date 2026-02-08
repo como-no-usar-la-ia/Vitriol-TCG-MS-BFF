@@ -123,7 +123,8 @@ async def redis_client():
     import redis.asyncio as redis
 
     # Use separate database for tests
-    client = redis.Redis(host="localhost", port=6379, db=15, decode_responses=True)
+    test_redis_url = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+    client = redis.Redis.from_url(test_redis_url, decode_responses=True)
 
     # Clear database before tests
     await client.flushdb()
@@ -140,7 +141,7 @@ async def test_app_with_rate_limit(redis_client):
     """Create FastAPI app instance with rate limiting enabled."""
     # Enable rate limiting with test configuration
     os.environ["BFF_RATE_LIMIT_ENABLED"] = "true"
-    os.environ["BFF_RATE_LIMIT_REDIS_URL"] = "redis://localhost:6379/15"
+    os.environ["BFF_RATE_LIMIT_REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
     os.environ["BFF_RATE_LIMIT_PER_IP"] = "5"
     os.environ["BFF_RATE_LIMIT_PER_USER"] = "100"
     os.environ["BFF_RATE_LIMIT_PER_TENANT"] = "1000"

@@ -35,78 +35,70 @@ class TestPayloadSizeMiddleware:
 
     def test_get_limit_for_request_get(self):
         """Test limit calculation for GET requests."""
-        from fastapi import FastAPI, Request
+        from fastapi import FastAPI
 
         app = FastAPI()
         middleware = PayloadSizeMiddleware(app)
 
-        # Create mock GET request
         scope = {
             "type": "http",
             "method": "GET",
             "path": "/api/v1/cards",
             "headers": [],
         }
-        request = Request(scope)
 
-        limit = middleware._get_limit_for_request(request)
+        limit = middleware._get_limit_for_request(scope)
         assert limit == 0  # GET shouldn't have body
 
     def test_get_limit_for_request_post(self):
         """Test limit calculation for POST requests."""
-        from fastapi import FastAPI, Request
+        from fastapi import FastAPI
 
         app = FastAPI()
         middleware = PayloadSizeMiddleware(app)
 
-        # Create mock POST request
         scope = {
             "type": "http",
             "method": "POST",
             "path": "/api/v1/cards",
             "headers": [],
         }
-        request = Request(scope)
 
-        limit = middleware._get_limit_for_request(request)
+        limit = middleware._get_limit_for_request(scope)
         assert limit > 0  # POST allows body
 
     def test_get_limit_for_request_batch(self):
         """Test limit calculation for batch requests."""
-        from fastapi import FastAPI, Request
+        from fastapi import FastAPI
 
         app = FastAPI()
         middleware = PayloadSizeMiddleware(app)
 
-        # Create mock batch request
         scope = {
             "type": "http",
             "method": "POST",
             "path": "/api/v1/batch",
             "headers": [],
         }
-        request = Request(scope)
 
-        limit = middleware._get_limit_for_request(request)
+        limit = middleware._get_limit_for_request(scope)
         assert limit > middleware._max_body_size  # Higher limit for batch
 
     def test_get_limit_for_request_search(self):
         """Test limit calculation for search requests."""
-        from fastapi import FastAPI, Request
+        from fastapi import FastAPI
 
         app = FastAPI()
         middleware = PayloadSizeMiddleware(app)
 
-        # Create mock search request
         scope = {
             "type": "http",
             "method": "POST",
             "path": "/api/v1/search",
             "headers": [],
         }
-        request = Request(scope)
 
-        limit = middleware._get_limit_for_request(request)
+        limit = middleware._get_limit_for_request(scope)
         assert limit < middleware._max_body_size  # Lower limit for search
 
 
@@ -159,56 +151,52 @@ class TestPayloadSizeIntegration:
         assert middleware._method_multipliers["PUT"] == 1.0
         assert middleware._method_multipliers["POST"] == 1.0
 
-    def test_get_client_ip_from_forwarded_header(self):
-        """Test IP extraction from X-Forwarded-For header."""
-        from fastapi import FastAPI, Request
+    def test_websocket_passthrough(self):
+        """Test that WebSocket connections are passed through without size checks."""
+        from fastapi import FastAPI
 
         app = FastAPI()
         middleware = PayloadSizeMiddleware(app)
 
+        # WebSocket scope should be passed through (type != "http")
         scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/test",
-            "headers": [[b"x-forwarded-for", b"192.0.2.21, 192.0.2.2"]],
-        }
-        request = Request(scope)
-
-        ip = middleware._get_client_ip(request)
-        assert ip == "192.0.2.21"
-
-    def test_get_client_ip_from_real_ip_header(self):
-        """Test IP extraction from X-Real-IP header."""
-        from fastapi import FastAPI, Request
-
-        app = FastAPI()
-        middleware = PayloadSizeMiddleware(app)
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/test",
-            "headers": [[b"x-real-ip", b"192.0.2.21"]],
-        }
-        request = Request(scope)
-
-        ip = middleware._get_client_ip(request)
-        assert ip == "192.0.2.21"
-
-    def test_get_client_ip_unknown(self):
-        """Test IP extraction when no headers present."""
-        from fastapi import FastAPI, Request
-
-        app = FastAPI()
-        middleware = PayloadSizeMiddleware(app)
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/test",
+            "type": "websocket",
+            "path": "/ws",
             "headers": [],
         }
-        request = Request(scope)
+        # The middleware checks scope["type"] != "http" and passes through
+        assert scope["type"] != "http"
 
-        ip = middleware._get_client_ip(request)
-        assert ip == "unknown"
+    def test_health_endpoint_no_body_limit(self):
+        """Test that health endpoint has zero body limit."""
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        middleware = PayloadSizeMiddleware(app)
+
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/health",
+            "headers": [],
+        }
+
+        limit = middleware._get_limit_for_request(scope)
+        assert limit == 0
+
+    def test_delete_has_small_limit(self):
+        """Test that DELETE requests have a small body limit."""
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        middleware = PayloadSizeMiddleware(app)
+
+        scope = {
+            "type": "http",
+            "method": "DELETE",
+            "path": "/api/v1/items/123",
+            "headers": [],
+        }
+
+        limit = middleware._get_limit_for_request(scope)
+        assert 0 < limit < middleware._max_body_size

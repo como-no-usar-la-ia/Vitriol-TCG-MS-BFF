@@ -16,6 +16,7 @@ from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.websocket.manager import get_connection_manager, WSClient
+from bff_service.config import get_settings
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -82,7 +83,7 @@ async def websocket_endpoint(
         websocket: WebSocket connection
         token: JWT access token for authentication
     """
-    manager = get_connection_manager()
+    manager = get_connection_manager(get_settings())
     client = None
 
     try:
@@ -93,10 +94,10 @@ async def websocket_endpoint(
         try:
             payload = jwt_service.decode_token(token)
             user = CurrentUser(
-                user_id=payload.get("sub"),
-                tenant_id=payload.get("tenant_id"),
-                email=payload.get("email"),
-                role=payload.get("role", "user"),
+                user_id=payload.sub,
+                tenant_id=payload.tenant_id,
+                email=payload.email,
+                role=payload.role,
             )
         except Exception as e:
             await websocket.close(code=1008, reason=f"Invalid token: {str(e)}")
@@ -250,7 +251,7 @@ async def get_websocket_stats(
     Returns:
         WebSocket statistics
     """
-    manager = get_connection_manager()
+    manager = get_connection_manager(get_settings())
     stats = manager.get_stats()
 
     # Filter for regular users (show only their connections)
@@ -281,7 +282,7 @@ async def broadcast_to_user_api(
     Returns:
         Broadcast result
     """
-    manager = get_connection_manager()
+    manager = get_connection_manager(get_settings())
 
     message = {
         "type": event.type,

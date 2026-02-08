@@ -11,10 +11,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from uuid import UUID
 
+from structlog import get_logger
+
 from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
 from bff_service.api.streaming import stream_ndjson, stream_sse
 from bff_service.config import get_settings
 from bff_service.services.library_client import LibraryServiceClient
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -185,6 +189,122 @@ async def list_library_items(
         )
     finally:
         await client.close()
+
+
+# ================================================================================
+# Library Streaming Endpoints
+# NOTE: This route MUST be defined before /library/items/{item_id}
+# so that FastAPI matches the static path "/stream" first.
+# ================================================================================
+
+
+@router.get(
+    "/library/items/stream",
+    tags=["Library"],
+    summary="Stream library items",
+)
+async def stream_library_items(
+    user: AuthCurrentUser,
+    format: str = Query("ndjson", pattern="^(ndjson|sse)$", description="Stream format"),
+    search: str | None = Query(None, description="Search by card name"),
+    condition: str | None = Query(None, description="Filter by condition"),
+    is_foil: bool | None = Query(None, description="Filter by foil status"),
+    set_code: str | None = Query(None, description="Filter by set code"),
+    colors: str | None = Query(None, description="Filter by colors (comma-separated)"),
+    min_price: float | None = Query(None, description="Minimum price in USD"),
+    max_price: float | None = Query(None, description="Maximum price in USD"),
+    location_id: str | None = Query(None, description="Filter by location"),
+    page_size: int = Query(100, ge=10, le=1000, description="Items per page when streaming"),
+) -> StreamingResponse:
+    """Stream library items as NDJSON or SSE.
+
+    This endpoint streams items incrementally, reducing memory usage
+    for large datasets. Each item is sent as it becomes available.
+
+    **Formats:**
+    - `ndjson`: Newline-Delimited JSON - simpler client implementation
+    - `sse`: Server-Sent Events - standard with reconnection support
+
+    **NDJSON Example:**
+    ```json
+    {"id": "abc", "card_name": "Lightning Bolt", "quantity": 4}
+    {"id": "def", "card_name": "Black Lotus", "quantity": 1}
+    ```
+
+    **SSE Example:**
+    ```
+    event: message
+    data: {"id": "abc", "card_name": "Lightning Bolt", "quantity": 4}
+
+    event: message
+    data: {"id": "def", "card_name": "Black Lotus", "quantity": 1}
+    ```
+
+    Args:
+        user: Authenticated user from JWT
+        format: Stream format (ndjson or sse)
+        search: Search by card name
+        condition: Filter by condition
+        is_foil: Filter by foil status
+        set_code: Filter by set code
+        colors: Filter by color identity (e.g., "U,B" for UB)
+        min_price: Minimum price in USD
+        max_price: Maximum price in USD
+        location_id: Filter by location
+        page_size: Number of items per page (default: 100)
+
+    Returns:
+        StreamingResponse with NDJSON or SSE content type
+
+    Raises:
+        400: Invalid format parameter
+        500: Library service error
+    """
+    settings = get_settings()
+
+    # Check if streaming is enabled
+    if not getattr(settings, "streaming_enabled", True):
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=503,
+            detail="Streaming is disabled",
+        )
+
+    client = LibraryServiceClient()
+
+    # Create an async generator for streaming items
+    async def item_generator():
+        try:
+            async for item in client.stream_items(
+                tenant_id=user.tenant_id,
+                user_id=user.user_id,
+                page_size=page_size,
+                search=search,
+                condition=condition,
+                is_foil=is_foil,
+                set_code=set_code,
+                colors=colors,
+                min_price=min_price,
+                max_price=max_price,
+                location_id=location_id,
+            ):
+                yield item
+        except Exception as e:
+            logger.error("Error during item streaming", error=str(e))
+        finally:
+            await client.close()
+
+    # Return appropriate streaming format
+    if format == "sse":
+        return stream_sse(item_generator(), event_type="item")
+    else:
+        return stream_ndjson(item_generator())
+
+
+# ================================================================================
+# Library Item Detail Endpoints
+# ================================================================================
 
 
 @router.get(
@@ -700,167 +820,6 @@ async def library_health() -> dict:
         return await client.health_check()
     finally:
         await client.close()
-
-
-# ================================================================================
-# Library Streaming Endpoints
-# ================================================================================
-
-
-@router.get(
-    "/library/items/stream",
-    tags=["Library"],
-    summary="Stream library items",
-)
-async def stream_library_items(
-    user: AuthCurrentUser,
-    format: str = Query("ndjson", pattern="^(ndjson|sse)$", description="Stream format"),
-    search: str | None = Query(None, description="Search by card name"),
-    condition: str | None = Query(None, description="Filter by condition"),
-    is_foil: bool | None = Query(None, description="Filter by foil status"),
-    set_code: str | None = Query(None, description="Filter by set code"),
-    colors: str | None = Query(None, description="Filter by colors (comma-separated)"),
-    min_price: float | None = Query(None, description="Minimum price in USD"),
-    max_price: float | None = Query(None, description="Maximum price in USD"),
-    location_id: str | None = Query(None, description="Filter by location"),
-    page_size: int = Query(100, ge=10, le=1000, description="Items per page when streaming"),
-) -> StreamingResponse:
-    """Stream library items as NDJSON or SSE.
-
-    This endpoint streams items incrementally, reducing memory usage
-    for large datasets. Each item is sent as it becomes available.
-
-    **Formats:**
-    - `ndjson`: Newline-Delimited JSON - simpler client implementation
-    - `sse`: Server-Sent Events - standard with reconnection support
-
-    **NDJSON Example:**
-    ```json
-    {"id": "abc", "card_name": "Lightning Bolt", "quantity": 4}
-    {"id": "def", "card_name": "Black Lotus", "quantity": 1}
-    ```
-
-    **SSE Example:**
-    ```
-    event: message
-    data: {"id": "abc", "card_name": "Lightning Bolt", "quantity": 4}
-
-    event: message
-    data: {"id": "def", "card_name": "Black Lotus", "quantity": 1}
-    ```
-
-    **Client Usage (JavaScript - NDJSON):**
-    ```javascript
-    const response = await fetch('/api/v1/library/items/stream?format=ndjson', {
-        headers: { 'Authorization': `Bearer ${token}` }
-    });
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-
-    while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const text = decoder.decode(value);
-        const lines = text.split('\\n').filter(line => line.trim());
-
-        for (const line of lines) {
-            const item = JSON.parse(line);
-            console.log(item);
-        }
-    }
-    ```
-
-    **Client Usage (JavaScript - SSE):**
-    ```javascript
-    const eventSource = new EventSource(
-        '/api/v1/library/items/stream?format=sse',
-        { headers: { 'Authorization': `Bearer ${token}` } }
-    );
-
-    eventSource.addEventListener('message', (event) => {
-        const item = JSON.parse(event.data);
-        console.log(item);
-    });
-    ```
-
-    **Client Usage (Python):**
-    ```python
-    import httpx
-    import json
-
-    async with httpx.AsyncClient() as client:
-        async with client.stream(
-            "GET",
-            "http://localhost:8000/api/v1/library/items/stream?format=ndjson",
-            headers={"Authorization": f"Bearer {token}"}
-        ) as response:
-            async for line in response.aiter_lines():
-                if line.strip():
-                    item = json.loads(line)
-                    print(item)
-    ```
-
-    Args:
-        user: Authenticated user from JWT
-        format: Stream format (ndjson or sse)
-        search: Search by card name
-        condition: Filter by condition
-        is_foil: Filter by foil status
-        set_code: Filter by set code
-        colors: Filter by color identity (e.g., "U,B" for UB)
-        min_price: Minimum price in USD
-        max_price: Maximum price in USD
-        location_id: Filter by location
-        page_size: Number of items per page (default: 100)
-
-    Returns:
-        StreamingResponse with NDJSON or SSE content type
-
-    Raises:
-        400: Invalid format parameter
-        500: Library service error
-    """
-    from bff_service.config import get_settings
-
-    settings = get_settings()
-
-    # Check if streaming is enabled
-    if not getattr(settings, "streaming_enabled", True):
-        from fastapi import HTTPException
-
-        raise HTTPException(
-            status_code=503,
-            detail="Streaming is disabled",
-        )
-
-    client = LibraryServiceClient()
-
-    # Create an async generator for streaming items
-    async def item_generator():
-        try:
-            async for item in client.stream_items(
-                tenant_id=user.tenant_id,
-                user_id=user.user_id,
-                page_size=page_size,
-                search=search,
-                condition=condition,
-                is_foil=is_foil,
-                set_code=set_code,
-                colors=colors,
-                min_price=min_price,
-                max_price=max_price,
-                location_id=location_id,
-            ):
-                yield item
-        finally:
-            await client.close()
-
-    # Return appropriate streaming format
-    if format == "sse":
-        return stream_sse(item_generator(), event_type="item")
-    else:
-        return stream_ndjson(item_generator())
 
 
 __all__ = ["router"]

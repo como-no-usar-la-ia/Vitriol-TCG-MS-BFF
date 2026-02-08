@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 
 import pytest
 
@@ -148,8 +148,9 @@ class TestMessageProcessing:
         msg.subject = "evt.library.item_added.v1"
         msg.ack = AsyncMock()
 
-        # Mock broadcast to return 1 recipient
-        with patch.object(mock_manager, "broadcast_to_user", return_value=1):
+        # Mock broadcast to return 1 recipient (must be async)
+        mock_broadcast = AsyncMock(return_value=1)
+        with patch.object(mock_manager, "broadcast_to_user", mock_broadcast):
             await consumer._process_message(msg)
 
         # Verify message was acknowledged
@@ -178,7 +179,8 @@ class TestMessageProcessing:
         msg.subject = "evt.catalog.resolved.v1"
         msg.ack = AsyncMock()
 
-        with patch.object(mock_manager, "broadcast_to_user", return_value=2):
+        mock_broadcast = AsyncMock(return_value=2)
+        with patch.object(mock_manager, "broadcast_to_user", mock_broadcast):
             await consumer._process_message(msg)
 
         msg.ack.assert_called_once()

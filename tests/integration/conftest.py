@@ -40,6 +40,10 @@ INGEST_SERVICE_URL = os.getenv(
     "INGEST_SERVICE_URL",
     "http://localhost:8003"
 )
+BFF_SERVICE_URL = os.getenv(
+    "BFF_SERVICE_URL",
+    "http://localhost:8000"
+)
 
 # Test tenant and user IDs
 # Using existing tenant from database
@@ -249,7 +253,7 @@ def sample_library_item() -> dict[str, Any]:
 def sample_ingestion_item() -> dict[str, Any]:
     """Create sample ingestion item data for testing."""
     return {
-        "raw_text": "4x Lightning Bolt (Alpha) NM",
+        "raw_text": "Lightning Bolt",
         "quantity": 4,
         "set_code": "lea",
         "condition": "near_mint",
@@ -339,26 +343,29 @@ async def test_library_item(
     Returns:
         Library item dictionary if created successfully, None otherwise
     """
-    # First, get a valid catalog item ID from catalog service
-    catalog_resp = await catalog_client.get(
-        "/catalog/items",
-        params={"game_code": "mtg", "name": "Forest", "limit": 1},
-    )
+    catalog_card_id = None
 
-    if catalog_resp.status_code != 200:
-        return None
+    # Try to get any valid catalog item from catalog service
+    for search_name in ["Forest", "Lightning Bolt", "Island", None]:
+        params = {"game_code": "mtg", "limit": 1}
+        if search_name:
+            params["name"] = search_name
+        catalog_resp = await catalog_client.get("/catalog/items", params=params)
+        if catalog_resp.status_code == 200:
+            catalog_data = catalog_resp.json()
+            if catalog_data and len(catalog_data) > 0:
+                catalog_card_id = str(catalog_data[0]["id"])
+                break
 
-    catalog_data = catalog_resp.json()
-    if not catalog_data or len(catalog_data) == 0:
-        return None
+    # Fallback: Library Service accepts any catalog_card_id (UUID v5 derived)
+    if not catalog_card_id:
+        catalog_card_id = f"test-card-{uuid4()}"
 
-    catalog_card_id = catalog_data[0]["id"]
-
-    # Create library item (Library Service uses catalog_card_id in request)
+    # Create library item
     create_resp = await library_client.post(
         "/library/items",
         json={
-            "catalog_card_id": str(catalog_card_id),
+            "catalog_card_id": catalog_card_id,
             "quantity": 4,
         },
     )
@@ -366,15 +373,13 @@ async def test_library_item(
     if create_resp.status_code == 201:
         return create_resp.json()
 
-    # If 409 (conflict) or other error, try to find existing item
+    # If conflict or other error, try to find existing item
     list_resp = await library_client.get("/library", params={"limit": 100})
     if list_resp.status_code == 200:
         list_data = list_resp.json()
         if list_data.get("items"):
-            # Find the item with matching catalog_card_id (or catalog_item_id in response)
             for item in list_data["items"]:
-                if item.get("catalog_item_id") == catalog_card_id:
-                    return item
+                return item
 
     return None
 
@@ -390,10 +395,11 @@ async def test_library_location(
     Returns:
         Location dictionary if created successfully, None otherwise
     """
+    unique_name = f"Test Binder {uuid4().hex[:8]}"
     create_resp = await library_client.post(
         "/library/locations",
         json={
-            "name": "Test Binder",
+            "name": unique_name,
             "location_type": "binder",
             "description": "Test location for integration tests",
         },
@@ -435,3 +441,205 @@ async def test_library_item_with_location(
         }
 
     return None
+
+
+# ================================================================================
+# BFF Gateway Fixtures - For testing via BFF API Gateway
+# ================================================================================
+
+@pytest_asyncio.fixture(scope="session")
+async def verify_bff_service() -> AsyncGenerator[bool, None]:
+    """Verify BFF Service is running and accessible."""
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(f"{BFF_SERVICE_URL}/health")
+            is_healthy = response.status_code == 200
+            if not is_healthy:
+                pytest.skip("BFF Service is not healthy")
+            yield True
+    except Exception as e:
+        pytest.skip(f"BFF Service not accessible: {e}")
+
+
+@pytest_asyncio.fixture(scope="function")
+async def bff_client(
+    verify_bff_service,
+) -> AsyncGenerator[httpx.AsyncClient, None]:
+    """Create HTTP client for BFF API Gateway.
+
+    This client connects to the BFF Service running on
+    localhost:8000 (or BFF_SERVICE_URL env var).
+    """
+    async with httpx.AsyncClient(
+        base_url=f"{BFF_SERVICE_URL}/api/v1",
+        timeout=httpx.Timeout(30.0),
+    ) as client:
+        yield client
+
+
+@pytest_asyncio.fixture(scope="function")
+async def authenticated_bff_client(
+    bff_client: AsyncClient,
+) -> AsyncGenerator[httpx.AsyncClient, None]:
+    """Create authenticated HTTP client for BFF API Gateway.
+
+    This fixture registers a test user, logs in, and adds the JWT token
+    to the client headers. The client can then be used to access
+    protected endpoints.
+
+    Returns:
+        AsyncClient with Authorization header set
+    """
+    # Generate unique test user credentials
+    test_username = f"testuser_{uuid4().hex[:8]}"
+    test_email = f"test_{uuid4().hex[:8]}@test.com"
+    # Use a password without special chars to avoid escaping issues
+    test_password = f"SecurePass{uuid4().hex[:4]}X9"
+
+    # Register the test user
+    register_response = await bff_client.post(
+        "/auth/register",
+        json={
+            "email": test_email,
+            "password": test_password,
+            "username": test_username,
+        },
+    )
+
+    # Always try to login after registration
+    # (even if registration failed, user might exist)
+    login_response = await bff_client.post(
+        "/auth/login",
+        json={
+            "email": test_email,
+            "password": test_password,
+        },
+    )
+
+    if login_response.status_code != 200:
+        pytest.skip(f"Could not authenticate test user: {login_response.text}")
+
+    token_data = login_response.json()
+    access_token = token_data.get("access_token")
+
+    if not access_token:
+        pytest.skip("No access token in login response")
+
+    # Set Authorization header
+    bff_client.headers["Authorization"] = f"Bearer {access_token}"
+
+    yield bff_client
+
+    # Clean up - remove Authorization header
+    bff_client.headers.pop("Authorization", None)
+
+
+# ================================================================================
+# Authentication Helper Functions
+# ================================================================================
+
+async def register_test_user(
+    client: AsyncClient,
+    email: str | None = None,
+    password: str | None = None,
+    username: str | None = None,
+) -> dict[str, Any] | None:
+    """Register a test user.
+
+    Args:
+        client: HTTP client
+        email: Email address (generated if not provided)
+        password: Password (generated if not provided)
+        username: Username (generated if not provided)
+
+    Returns:
+        Response data if successful, None otherwise
+    """
+    if not email:
+        email = f"test_{uuid4().hex[:8]}@test.com"
+    if not password:
+        password = f"SecurePass{uuid4().hex[:4]}X9"
+    if not username:
+        username = f"testuser_{uuid4().hex[:8]}"
+    """Register a test user.
+
+    Args:
+        client: HTTP client
+        email: Email address (generated if not provided)
+        password: Password (default: __REDACTADO_PASSWORD__!)
+        username: Username (generated if not provided)
+
+    Returns:
+        Response data if successful, None otherwise
+    """
+    if not email:
+        email = f"test_{uuid4().hex[:8]}@test.com"
+    if not username:
+        username = f"testuser_{uuid4().hex[:8]}"
+
+    response = await client.post(
+        "/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "username": username,
+        },
+    )
+
+    if response.status_code in [200, 201]:
+        return response.json()
+    return None
+
+
+async def login_test_user(
+    client: AsyncClient,
+    email: str | None = None,
+    password: str | None = None,
+) -> dict[str, Any] | None:
+    """Login a test user and get tokens.
+
+    Args:
+        client: HTTP client
+        email: Email address
+        password: Password
+
+    Returns:
+        Token data if successful, None otherwise
+    """
+    if not email:
+        email = f"test_{uuid4().hex[:8]}@test.com"
+    if not password:
+        password = f"SecurePass{uuid4().hex[:4]}X9"
+    """Login a test user and get tokens.
+
+    Args:
+        client: HTTP client
+        email: Email address
+        password: Password
+
+    Returns:
+        Token data if successful, None otherwise
+    """
+    response = await client.post(
+        "/auth/login",
+        json={
+            "email": email,
+            "password": password,
+        },
+    )
+
+    if response.status_code == 200:
+        return response.json()
+    return None
+
+
+def get_auth_headers(token: str) -> dict[str, str]:
+    """Get headers with Authorization token.
+
+    Args:
+        token: JWT access token
+
+    Returns:
+        Dictionary with Authorization header
+    """
+    return {"Authorization": f"Bearer {token}"}

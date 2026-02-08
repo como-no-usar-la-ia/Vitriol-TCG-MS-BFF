@@ -128,8 +128,8 @@ class BaseServiceClient:
         base_url: str,
         service_name: str,
         timeout: float | None = None,
-        max_retries: int = 3,
-        retry_backoff_factor: float = 0.5,
+        max_retries: int | None = None,
+        retry_backoff_factor: float | None = None,
     ) -> None:
         """Initialize base service client.
 
@@ -137,15 +137,15 @@ class BaseServiceClient:
             base_url: Base URL of the downstream service
             service_name: Name of the service (for logging/errors)
             timeout: Request timeout in seconds (default from config)
-            max_retries: Maximum number of retry attempts
-            retry_backoff_factor: Multiplier for exponential backoff
+            max_retries: Maximum number of retry attempts (default from config)
+            retry_backoff_factor: Multiplier for exponential backoff (default from config)
         """
         settings = get_settings()
         self._base_url = base_url.rstrip("/")
         self._service_name = service_name
         self._timeout = timeout or settings.service_timeout_seconds
-        self._max_retries = max_retries
-        self._retry_backoff_factor = retry_backoff_factor
+        self._max_retries = max_retries if max_retries is not None else settings.service_max_retries
+        self._retry_backoff_factor = retry_backoff_factor if retry_backoff_factor is not None else settings.service_backoff_factor
 
         self._client: httpx.AsyncClient | None = None
 

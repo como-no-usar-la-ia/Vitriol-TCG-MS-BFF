@@ -13,8 +13,8 @@ from bff_service.api.middleware.ip_block import IPBlockService, set_ip_block_ser
 from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
 from bff_service.api.middleware.rate_limit import RateLimitMiddleware
 from bff_service.api.middleware.security_headers import (
+    SecurityHeadersConfig,
     SecurityHeadersMiddleware,
-    get_default_security_config,
 )
 from bff_service.api.routes.aggregation import router as aggregation_router
 from bff_service.api.routes.auth import router as auth_router
@@ -27,6 +27,7 @@ from bff_service.api.routes.search import router as search_router
 from bff_service.api.websocket.routes import router as websocket_router
 from bff_service.config import get_settings
 from bff_service.db import init_db
+from bff_service.observability.tracing import init_tracing, instrument_fastapi
 from mtcg_common.metrics import (
     PrometheusASGIMiddleware,
     init_metrics,
@@ -50,6 +51,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         log_level=settings.log_level,
     )
 
+    # Initialize distributed tracing (OpenTelemetry -> Tempo)
+    init_tracing(
+        service_name="bff-service",
+        service_version="0.1.0",
+        environment=settings.environment if hasattr(settings, "environment") else "development",
+    )
+
     # Initialize metrics
     init_metrics(
         service_name="bff-service",
@@ -69,8 +77,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             redis_url = getattr(settings, "rate_limit_redis_url", None)
             ip_block_service = IPBlockService(
                 redis_url=redis_url,
-                auto_block_threshold=5,  # Block after 5 violations
-                auto_block_duration=3600,  # 1 hour block
+                auto_block_threshold=settings.ip_block_threshold,
+                auto_block_duration=settings.ip_block_duration,
             )
             set_ip_block_service(ip_block_service)
             logger.info("IP blocking service initialized")
@@ -125,7 +133,8 @@ def create_app() -> FastAPI:
     app.add_middleware(PayloadSizeMiddleware)
 
     # Security headers (applies to all responses)
-    security_config = get_default_security_config(
+    security_config = SecurityHeadersConfig.from_settings(
+        settings=settings,
         environment=settings.environment if hasattr(settings, "environment") else "development"
     )
     app.add_middleware(SecurityHeadersMiddleware, config=security_config, environment=settings.environment if hasattr(settings, "environment") else "development")
@@ -158,6 +167,7 @@ def create_app() -> FastAPI:
             "/api/v1/auth/register",
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
+            "/api/v1/auth/logout",
             "/api/v1/ws",  # WebSocket - auth handled at endpoint level via query param token
             "/catalog/health",
             "/library/health",
@@ -165,6 +175,9 @@ def create_app() -> FastAPI:
             "/ingest/health",
         ],
     )
+
+    # Instrument FastAPI with OpenTelemetry for automatic tracing
+    instrument_fastapi(app)
 
     # Include routers
     app.include_router(health_router, tags=["Health"])

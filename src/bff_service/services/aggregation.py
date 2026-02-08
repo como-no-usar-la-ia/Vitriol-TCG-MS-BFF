@@ -92,18 +92,21 @@ class AggregationService:
         self,
         catalog_client: CatalogServiceClient | None = None,
         library_client: LibraryServiceClient | None = None,
-        timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None,
     ) -> None:
         """Initialize aggregation service.
 
         Args:
             catalog_client: Catalog service client (auto-created if None)
             library_client: Library service client (auto-created if None)
-            timeout_seconds: Timeout for individual service calls
+            timeout_seconds: Timeout for individual service calls (default from config)
         """
+        from bff_service.config import get_settings
+
+        settings = get_settings()
         self._catalog_client = catalog_client
         self._library_client = library_client
-        self._timeout = timeout_seconds
+        self._timeout = timeout_seconds if timeout_seconds is not None else settings.aggregation_timeout_seconds
 
     async def close(self) -> None:
         """Close service clients."""

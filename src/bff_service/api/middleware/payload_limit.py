@@ -8,13 +8,11 @@ Features:
 - Early rejection of oversized requests
 - Logging of rejected requests for security monitoring
 - Support for different limits by HTTP method
+- Raw ASGI implementation to support WebSocket connections
 """
 
-from typing import Callable
-
-from fastapi import Request, Response, status
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.types import ASGIApp
+from fastapi import Response, status
+from starlette.types import ASGIApp, Receive, Scope, Send
 from structlog import get_logger
 
 from bff_service.config import get_settings
@@ -22,7 +20,7 @@ from bff_service.config import get_settings
 logger = get_logger(__name__)
 
 
-class PayloadSizeMiddleware(BaseHTTPMiddleware):
+class PayloadSizeMiddleware:
     """Middleware to enforce payload size limits.
 
     Rejects requests that exceed configured size limits before
@@ -45,7 +43,7 @@ class PayloadSizeMiddleware(BaseHTTPMiddleware):
             max_body_size: Maximum body size in bytes (default from settings)
             strict_mode: If True, reject on any size detection error
         """
-        super().__init__(app)
+        self.app = app
 
         settings = get_settings()
 
@@ -81,23 +79,23 @@ class PayloadSizeMiddleware(BaseHTTPMiddleware):
             strict_mode=strict_mode,
         )
 
-    def _get_limit_for_request(self, request: Request) -> int:
+    def _get_limit_for_request(self, scope: Scope) -> int:
         """Get size limit for specific request.
 
         Args:
-            request: Incoming request
+            scope: ASGI scope
 
         Returns:
             Maximum allowed body size in bytes
         """
         import re
 
-        # Check method-specific limit
-        method = request.method.upper()
-        multiplier = self._method_multipliers.get(method, 1.0)
+        # Get method and path from scope
+        method = scope.get("method", "").upper()
+        path = scope.get("path", "")
 
-        # Get path from request (handle both url.path and scope["path"])
-        path = getattr(request.url, "path", None) or request.scope.get("path", "")
+        # Check method-specific limit
+        multiplier = self._method_multipliers.get(method, 1.0)
 
         # Check path-specific limits
         # Path limits override method limits (either higher or lower)
@@ -108,127 +106,84 @@ class PayloadSizeMiddleware(BaseHTTPMiddleware):
 
         return int(self._max_body_size * multiplier)
 
-    async def dispatch(
-        self, request: Request, call_next: Callable
-    ) -> Response:
-        """Process request with payload size validation.
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """ASGI entry point.
 
         Args:
-            request: Incoming request
-            call_next: Next middleware/route handler
-
-        Returns:
-            HTTP response or 413 if payload too large
+            scope: ASGI scope
+            receive: ASGI receive callable
+            send: ASGI send callable
         """
-        # Skip payload size checks for WebSocket connections
-        # WebSocket scope has type='websocket'
-        if request.scope.get("type") == "websocket":
-            return await call_next(request)
+        # Pass through WebSocket and other non-HTTP connections
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
 
-        limit = self._get_limit_for_request(request)
+        # Get the limit for this request
+        limit = self._get_limit_for_request(scope)
 
-        # Zero limit means no body allowed
+        # Zero limit means no body allowed - check Content-Length
         if limit == 0:
-            # Check Content-Length header
-            content_length = request.headers.get("content-length")
-            if content_length:
-                try:
-                    if int(content_length) > 0:
-                        logger.warning(
-                            "Request rejected: body not allowed for this endpoint",
-                            method=request.method,
-                            path=request.url.path,
-                            content_length=content_length,
-                            client_ip=self._get_client_ip(request),
-                        )
-                        return Response(
-                            content='{"error":"invalid_request","message":"Request body not allowed for this endpoint"}',
-                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                            media_type="application/json",
-                        )
-                except ValueError:
-                    if self._strict_mode:
-                        return Response(
-                            content='{"error":"invalid_request","message":"Invalid Content-Length"}',
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            media_type="application/json",
-                        )
+            # We need to create a receive wrapper to check headers
+            headers = scope.get("headers", [])
+            content_length = None
+            for name, value in headers:
+                if name.decode() == "content-length":
+                    content_length = int(value.decode())
+                    break
 
-            return await call_next(request)
-
-        # Check Content-Length header if present
-        content_length = request.headers.get("content-length")
-        if content_length:
-            try:
-                size = int(content_length)
-                if size > limit:
-                    logger.warning(
-                        "Request rejected: payload too large (Content-Length)",
-                        method=request.method,
-                        path=request.url.path,
-                        content_length=size,
-                        limit=limit,
-                        client_ip=self._get_client_ip(request),
-                    )
-                    return Response(
-                        content='{"error":"payload_too_large","message":f"Request body too large. Maximum size is {limit//1024//1024}MB"}',
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        media_type="application/json",
-                    )
-            except ValueError:
-                if self._strict_mode:
-                    return Response(
-                        content='{"error":"invalid_request","message":"Invalid Content-Length header"}',
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        media_type="application/json",
-                    )
-
-        # For chunked requests, we need to check during body processing
-        # This is handled by the underlying ASGI server, but we add
-        # an additional check by inspecting the request scope
-        if hasattr(request, "_body"):
-            body_size = len(request._body) if request._body else 0
-            if body_size > limit:
+            if content_length and content_length > 0:
                 logger.warning(
-                    "Request rejected: payload too large (body)",
-                    method=request.method,
-                    path=request.url.path,
-                    body_size=body_size,
-                    limit=limit,
-                    client_ip=self._get_client_ip(request),
+                    "Request rejected: body not allowed for this endpoint",
+                    method=scope.get("method"),
+                    path=scope.get("path"),
+                    content_length=content_length,
                 )
-                return Response(
-                    content='{"error":"payload_too_large","message":f"Request body too large. Maximum size is {limit//1024//1024}MB"}',
+                response = Response(
+                    content='{"error":"invalid_request","message":"Request body not allowed for this endpoint"}',
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                     media_type="application/json",
                 )
+                await response(scope, receive, send)
+                return
 
-        return await call_next(request)
+            await self.app(scope, receive, send)
+            return
 
-    def _get_client_ip(self, request: Request) -> str:
-        """Get client IP address from request.
+        # For requests with body limits, check Content-Length if present
+        headers = scope.get("headers", [])
+        for name, value in headers:
+            if name.decode() == "content-length":
+                try:
+                    size = int(value.decode())
+                    if size > limit:
+                        logger.warning(
+                            "Request rejected: payload too large (Content-Length)",
+                            method=scope.get("method"),
+                            path=scope.get("path"),
+                            content_length=size,
+                            limit=limit,
+                        )
+                        response = Response(
+                            content=f'{{"error":"payload_too_large","message":"Request body too large. Maximum size is {limit//1024//1024}MB"}}',
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            media_type="application/json",
+                        )
+                        await response(scope, receive, send)
+                        return
+                except ValueError:
+                    if self._strict_mode:
+                        response = Response(
+                            content='{"error":"invalid_request","message":"Invalid Content-Length header"}',
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            media_type="application/json",
+                        )
+                        await response(scope, receive, send)
+                        return
+                break
 
-        Args:
-            request: Incoming request
-
-        Returns:
-            Client IP address
-        """
-        # Check X-Forwarded-For header (for proxied requests)
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-
-        # Check X-Real-IP header
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip:
-            return real_ip
-
-        # Fall back to direct client address
-        if request.client:
-            return request.client.host
-
-        return "unknown"
+        # Pass through to next middleware/app
+        await self.app(scope, receive, send)
 
 
 __all__ = ["PayloadSizeMiddleware"]

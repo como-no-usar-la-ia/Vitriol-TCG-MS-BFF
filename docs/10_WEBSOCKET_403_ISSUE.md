@@ -1,36 +1,63 @@
 # WebSocket HTTP 403 Issue - Documentación Técnica
 
 **Fecha:** 2026-02-07
-**Estado:** ✅ **RESUELTO**
-**Severidad:** Alta - (Estaba bloqueando funcionalidad WebSocket en producción)
+**Estado:** ✅ **RESUELTO** (corrección completa 2026-02-07)
+**Severidad:** Alta - Bloqueaba funcionalidad WebSocket
 **Afecta:** BFF API Gateway
 
 ## ✅ RESOLUCIÓN
 
-**Fecha de corrección:** 2026-02-07
+**Corrección en dos fases:**
 
-El issue fue resuelto cambiando el middleware de autenticación JWT de `BaseHTTPMiddleware` a una implementación ASGI pura (`JWTAuthMiddlewareASGI`) que soporta correctamente conexiones WebSocket.
+### Fase 1: Middleware ASGI (2026-02-07 AM)
 
-**Cambios aplicados:**
+El primer fix cambió el middleware de autenticación JWT de `BaseHTTPMiddleware` a una implementación ASGI pura (`JWTAuthMiddlewareASGI`) que soporta conexiones WebSocket.
+
+**Cambios:**
 1. `main.py` - Import cambiado de `JWTAuthMiddleware` a `JWTAuthMiddlewareASGI`
 2. `main.py` - `/api/v1/ws` agregado a `skip_paths`
 3. El middleware ASGI detecta `scope["type"] == "websocket"` y pasa la conexión directamente
 
-**Validación:**
-- Tests: 629/630 passing (incluye 50 tests de WebSocket)
-- El middleware ya existía en `websocket_compat.py` pero no se estaba usando
+### Fase 2: Acceso a TokenPayload (2026-02-07 PM) — Causa raíz real
+
+El fix de middleware no era suficiente. El error HTTP 403 persistía porque el endpoint WebSocket en `routes.py` accedía al `TokenPayload` como si fuera un diccionario.
+
+**Causa raíz:** `jwt_service.decode_token(token)` retorna un objeto `TokenPayload` (Pydantic BaseModel), no un `dict`. El código original usaba `.get("sub")` que lanzaba `AttributeError`, capturado por el `except Exception`, que llamaba `websocket.close(code=1008)` **antes** de `websocket.accept()`. Starlette retorna HTTP 403 cuando un WebSocket se cierra antes de aceptarse.
+
+**Archivo:** `src/bff_service/api/websocket/routes.py` (líneas 95-101)
+
+```python
+# ANTES (roto):
+payload = jwt_service.decode_token(token)
+user = CurrentUser(
+    user_id=payload.get("sub"),          # AttributeError!
+    tenant_id=payload.get("tenant_id"),  # TokenPayload no tiene .get()
+    email=payload.get("email"),
+    role=payload.get("role", "user"),
+)
+
+# DESPUÉS (correcto):
+payload = jwt_service.decode_token(token)
+user = CurrentUser(
+    user_id=payload.sub,
+    tenant_id=payload.tenant_id,
+    email=payload.email,
+    role=payload.role,
+)
+```
+
+**Por qué los tests unitarios pasaban:** Los unit tests mockean `decode_token()` retornando un `dict`, no un `TokenPayload`. Solo los E2E tests contra el servicio real manifestaban el error.
+
+**Validación post-fix:** 748 passed, 0 failed (749 en ejecuciones posteriores con variación por rate limiting)
 
 ---
 
 ## Resumen Ejecutivo (Histórico)
 
-Las conexiones WebSocket al endpoint `/api/v1/ws` fallaban con error HTTP 403, incluso con tokens JWT válidos. El problema era causado por el stack de middlewares que usaba `BaseHTTPMiddleware` de Starlette, el cual no soporta correctamente conexiones WebSocket.
+Las conexiones WebSocket al endpoint `/api/v1/ws` fallaban con error HTTP 403, incluso con tokens JWT válidos. El problema tenía dos capas:
 
-**Impacto:**
-- ❌ WebSocket no funciona en producción
-- ✅ Tests unitarios pasan (60/60)
-- ✅ Código está correcto
-- ❌ Integración falla por configuración de middleware
+1. **Middleware:** `BaseHTTPMiddleware` de Starlette no soporta WebSocket (resuelto con `JWTAuthMiddlewareASGI`)
+2. **Endpoint:** Acceso incorrecto a `TokenPayload` con `.get()` en lugar de atributos (resuelto corrigiendo `routes.py`)
 
 ## Síntomas
 
@@ -39,141 +66,35 @@ Las conexiones WebSocket al endpoint `/api/v1/ws` fallaban con error HTTP 403, i
 websockets.exceptions.InvalidStatus: server rejected WebSocket connection: HTTP 403
 ```
 
-### Logs del Servidor
+### Flujo del Error
 ```
-INFO: 127.0.0.1:37534 - "WebSocket /api/v1/ws?token=..." 403
-INFO: connection rejected (403 Forbidden)
-```
-
-### Lo Que Funciona
-- ✅ `/health`, `/metrics`, endpoints HTTP funcionan correctamente
-- ✅ Login JWT funciona, tokens son válidos
-- ✅ Tests unitarios de WebSocket pasan (usan mock directo)
-- ✅ Endpoint de prueba sin autenticación funcionaría (si existiera sin middleware)
-
-## Análisis Técnico
-
-### Root Cause
-
-**Problema:** `BaseHTTPMiddleware` de Starlette/FastAPI intercepta el handshake WebSocket como una petición HTTP, causando que la conexión sea rechazada antes de alcanzar el endpoint handler.
-
-**Middlewares Afectados:**
-1. `PrometheusASGIMiddleware` (mtcg-common)
-2. `PayloadSizeMiddleware` (bff_service)
-3. `SecurityHeadersMiddleware` (bff_service)
-4. `CORSMiddleware` (FastAPI nativo - ✅ sí soporta WebSocket)
-5. `RateLimitMiddleware` (bff_service)
-6. `JWTAuthMiddleware` (bff_service)
-
-### Stack de Middlewares Actual
-
-```
-Request → Prometheus → PayloadSize → SecurityHeaders → CORS → RateLimit → JWT → App
-                ↓                 ↓               ↓       ↓          ↓     ↓
-             [403 aqui?]      [403 aqui?]     [403?]  ✅ OK    [403?] [403?]
+1. Cliente envía: GET /api/v1/ws?token=xxx HTTP/1.1 (Upgrade: websocket)
+2. Middleware ASGI detecta websocket → passthrough ✅
+3. Endpoint recibe WebSocket con token válido
+4. jwt_service.decode_token(token) → TokenPayload object
+5. payload.get("sub") → AttributeError (TokenPayload no es dict)
+6. except Exception: websocket.close(code=1008) ← ANTES de accept()
+7. Starlette retorna HTTP 403 al cliente
 ```
 
-### Flujo de Conexión WebSocket (Fallido)
+## Compatibilidad websockets v16
 
-```
-1. Cliente envía: GET /api/v1/ws HTTP/1.1
-   Headers: Upgrade: websocket, Connection: Upgrade
+Los tests E2E usan la librería `websockets` v16 que cambió la API:
 
-2. PrometheusASGIMiddleware intercepta
-   → Intenta crear Request对象 para HTTP
-   → Falla porque es WebSocket upgrade
+| websockets 15 (legacy) | websockets 16 (nuevo) |
+|-------------------------|------------------------|
+| `InvalidStatusCode` | `InvalidStatus` |
+| `e.status_code` | `e.response.status_code` |
+| `ws.open` (bool) | `ws.state.name == "OPEN"` |
+| `ws.closed` (bool) | `ws.state.name == "CLOSED"` |
 
-3. Resultado: HTTP 403 antes de llegar al endpoint
-```
+## Estado de Middlewares
 
-### Por Qué los Tests Pasan
-
-Los tests unitarios usan `testclient` o mock directo del WebSocket endpoint, sin pasar por el stack completo de middlewares ASGI:
-
-```python
-# Test exitoso (sin middleware stack):
-async def test_websocket_connection():
-    async with client.websocket_connect("/ws") as websocket:
-        # ✅ Funciona porque no pasa por BaseHTTPMiddleware
-```
-
-## Solución Propuesta
-
-### Estrategia
-
-Crear versiones de middleware compatibles con WebSocket que:
-
-1. Detecten el tipo de scope (`http` vs `websocket`)
-2. Salteen procesamiento para WebSocket (passthrough)
-3. Mantengan funcionalidad para HTTP
-
-### Implementación
-
-```python
-class WebSocketCompatibleMiddleware:
-    async def __call__(self, scope: Scope, receive: Receive, send: Send):
-        # Passthrough para WebSocket - no procesar
-        if scope["type"] == "websocket":
-            await self.app(scope, receive, send)
-            return
-
-        # Procesamiento normal para HTTP
-        if scope["type"] == "http":
-            await self._process_http(scope, receive, send)
-            return
-```
-
-## Estado Actual de Implementaciones
-
-| Middleware | Estado WebSocket | Archivo |
-|------------|------------------|---------|
-| PrometheusASGIMiddleware | ❌ No compatible | packages/mtcg-common/src/mtcg_common/metrics.py |
-| PayloadSizeMiddleware | ⚠️ Skip agregado, no probado | src/bff_service/api/middleware/payload_limit.py |
-| SecurityHeadersMiddleware | ⚠️ Skip agregado, no probado | src/bff_service/api/middleware/security_headers.py |
-| RateLimitMiddleware | ⚠️ Skip agregado, no probado | src/bff_service/api/middleware/rate_limit.py |
-| JWTAuthMiddleware | ⚠️ Wrapper ASGI creado | src/bff_service/api/middleware/websocket_compat.py |
-| CORSMiddleware | ✅ Nativamente compatible | FastAPI (built-in) |
-
-## Archivos Modificados durante Debugging
-
-### Archivos Creados
-1. `src/bff_service/api/middleware/websocket_compat.py` - Middleware JWT compatible con WebSocket
-2. `src/bff_service/api/websocket/test_routes.py` - Endpoints de prueba sin auth
-
-### Archivos Modificados
-1. `src/bff_service/main.py` - Configuración de middlewares
-2. `packages/mtcg-common/src/mtcg_common/metrics.py` - Skip WebSocket agregado
-3. `src/bff_service/api/middleware/payload_limit.py` - Skip WebSocket agregado
-4. `src/bff_service/api/middleware/rate_limit.py` - Skip WebSocket agregado
-
-**Nota:** Todos los cambios fueron revertidos con `git checkout` durante debugging.
-
-## Plan de Corrección
-
-Ver [PLAN_CORRECCION.md](./11_PLAN_CORRECCION.md) para el plan detallado de implementación.
-
-## Referencias
-
-- [Starlette BaseHTTPMiddleware WebSocket Issue](https://github.com/encode/starlette/issues/1338)
-- [FastAPI WebSocket Documentation](https://fastapi.tiangolo.com/advanced/websockets/)
-- [ASGI WebSocket Scope](https://asgi.readthedocs.io/en/latest/specs/www.html#connection-scope)
-
-## Test de Verificación
-
-```bash
-# 1. Iniciar BFF
-cd microservices/bff
-.venv/bin/bff-service serve
-
-# 2. Obtener token
-TOKEN=$(curl -s -X POST http://localhost:8000/api/v1/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"__REDACTADO_PASSWORD__"}' \
-  | jq -r '.access_token')
-
-# 3. Probar WebSocket
-wscat -c "ws://localhost:8000/api/v1/ws?token=$TOKEN"
-
-# Esperado: Connection established
-# Actual: HTTP 403
-```
+| Middleware | WebSocket Compatible | Archivo |
+|------------|---------------------|---------|
+| PrometheusASGIMiddleware | ✅ Skip agregado | packages/mtcg-common/src/mtcg_common/metrics.py |
+| PayloadSizeMiddleware | ✅ Skip agregado | src/bff_service/api/middleware/payload_limit.py |
+| SecurityHeadersMiddleware | ✅ Skip agregado | src/bff_service/api/middleware/security_headers.py |
+| CORSMiddleware | ✅ Nativo | FastAPI (built-in) |
+| RateLimitMiddleware | ✅ Skip agregado | src/bff_service/api/middleware/rate_limit.py |
+| JWTAuthMiddlewareASGI | ✅ Implementación ASGI | src/bff_service/api/middleware/websocket_compat.py |

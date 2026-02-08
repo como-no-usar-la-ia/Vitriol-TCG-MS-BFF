@@ -19,7 +19,7 @@ from typing import Any, Union
 
 from fastapi import Request, Response, status
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
 from structlog import get_logger
 
 from bff_service.config import get_settings
@@ -61,7 +61,7 @@ class MemoryRateLimiter:
 
     Features:
     - Automatic cleanup of old entries on each check
-    - Periodic cleanup of stale window entries (every 100 checks)
+    - Periodic cleanup of stale window entries (every cleanup_interval checks)
     - Lock-free cleanup when possible
     """
 
@@ -297,7 +297,7 @@ class RateLimiter:
         )
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
+class RateLimitMiddleware:
     """Rate limiting middleware for FastAPI.
 
     Applies rate limiting at three levels:
@@ -306,6 +306,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     3. Per tenant - 1000 req/hour
 
     Adds X-RateLimit-* headers to all responses.
+
+    Raw ASGI implementation to support WebSocket connections.
     """
 
     def __init__(
@@ -318,6 +320,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         per_tenant_limit: int = 1000,
         skip_paths: list[str] | None = None,
         use_memory: bool = False,
+        cleanup_interval: int | None = None,
     ) -> None:
         """Initialize rate limit middleware.
 
@@ -330,8 +333,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             per_tenant_limit: Requests per tenant per hour
             skip_paths: Paths to skip rate limiting
             use_memory: Use in-memory limiter (for testing/dev)
+            cleanup_interval: Number of checks before cleanup (default from settings)
         """
-        super().__init__(app)
+        self.app = app
 
         settings = get_settings()
 
@@ -342,6 +346,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._per_tenant_limit = per_tenant_limit or settings.rate_limit_per_tenant
         self._skip_paths = set(skip_paths or [])
         self._use_memory = use_memory or os.environ.get("TESTING", "false").lower() == "true"
+        self._cleanup_interval = cleanup_interval if cleanup_interval is not None else settings.rate_limit_cleanup_interval
 
         # Skip health and docs endpoints by default
         self._skip_paths.update({"/health", "/docs", "/redoc", "/openapi.json"})
@@ -354,7 +359,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if self._enabled:
             try:
                 if self._use_memory:
-                    self._limiter = MemoryRateLimiter()
+                    self._limiter = MemoryRateLimiter(cleanup_interval=self._cleanup_interval)
                     logger.info(
                         "Rate limiting enabled (in-memory)",
                         per_ip=self._per_ip_limit,
@@ -376,6 +381,163 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 )
                 self._enabled = False
                 self._limiter = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """ASGI entry point.
+
+        Args:
+            scope: ASGI scope
+            receive: ASGI receive callable
+            send: ASGI send callable
+        """
+        # Pass through WebSocket and other non-HTTP connections directly
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Get path from scope
+        path = scope.get("path", "")
+
+        # Check if path should be skipped
+        if path in self._skip_paths:
+            await self.app(scope, receive, send)
+            return
+
+        # If rate limiting disabled, just pass through
+        if not self._enabled or self._limiter is None:
+            await self.app(scope, receive, send)
+            return
+
+        # Create a Request object for rate limit checking
+        # Note: We need to build a custom request since we're at ASGI level
+        now = datetime.now(UTC)
+
+        # Extract client IP from scope
+        client_ip = self._get_client_ip_from_scope(scope)
+
+        # Extract user_id and tenant_id from scope (set by JWT middleware)
+        user_id = scope.get("state", {}).get("user_id")
+        tenant_id = scope.get("state", {}).get("tenant_id")
+
+        # Check rate limits at all three levels
+        ip_result = await self._limiter.check_rate_limit(
+            key_type="ip",
+            identifier=client_ip,
+            limit=self._per_ip_limit,
+            window_seconds=1,
+            now=now,
+        )
+
+        user_result: RateLimitResult | None = None
+        if user_id:
+            user_result = await self._limiter.check_rate_limit(
+                key_type="user",
+                identifier=str(user_id),
+                limit=self._per_user_limit,
+                window_seconds=60,
+                now=now,
+            )
+
+        tenant_result: RateLimitResult | None = None
+        if tenant_id:
+            tenant_result = await self._limiter.check_rate_limit(
+                key_type="tenant",
+                identifier=str(tenant_id),
+                limit=self._per_tenant_limit,
+                window_seconds=3600,
+                now=now,
+            )
+
+        # Determine if request is allowed (all limits must pass)
+        allowed = ip_result.allowed
+        if user_result and not user_result.allowed:
+            allowed = False
+        if tenant_result and not tenant_result.allowed:
+            allowed = False
+
+        # Build rate limit headers
+        rate_limit_headers = self._build_rate_limit_headers(
+            ip_result, user_result, tenant_result
+        )
+
+        # If rate limited, return 429
+        if not allowed:
+            # Record violation for auto-blocking
+            if _ip_block_available:
+                ip_block_service = get_ip_block_service()
+                if ip_block_service:
+                    should_block = ip_block_service.record_violation(
+                        client_ip, "rate_limit"
+                    )
+                    if should_block:
+                        # Auto-block the IP (run in background to not block response)
+                        logger.warning(
+                            "IP auto-blocked due to repeated rate limit violations",
+                            ip=client_ip,
+                        )
+
+            # Send 429 response
+            response_body = b'{"error":"Rate limit exceeded","message":"Too many requests"}'
+            headers = [
+                (k.encode(), v.encode()) for k, v in rate_limit_headers.items()
+            ]
+            headers.extend([
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(response_body)).encode()),
+            ])
+
+            await send({
+                "type": "http.response.start",
+                "status": 429,
+                "headers": headers,
+            })
+            await send({
+                "type": "http.response.body",
+                "body": response_body,
+            })
+            return
+
+        # For allowed requests, wrap send to add rate limit headers
+        async def send_wrapper(message: dict) -> None:
+            """Wrapper to add rate limit headers to response."""
+            if message.get("type") == "http.response.start":
+                headers = list(message.get("headers", []))
+                # Add rate limit headers
+                for name, value in rate_limit_headers.items():
+                    headers.append((name.encode(), value.encode()))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+    def _get_client_ip_from_scope(self, scope: Scope) -> str:
+        """Get client IP address from ASGI scope.
+
+        Args:
+            scope: ASGI scope
+
+        Returns:
+            Client IP address
+        """
+        # Check headers for forwarded IPs
+        headers_dict = {k.decode(): v.decode() for k, v in scope.get("headers", [])}
+
+        # Check X-Forwarded-For header (for proxied requests)
+        forwarded = headers_dict.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+
+        # Check X-Real-IP header
+        real_ip = headers_dict.get("x-real-ip")
+        if real_ip:
+            return real_ip
+
+        # Fall back to client from scope
+        client = scope.get("client")
+        if client:
+            return client[0]
+
+        return "unknown"
 
     async def dispatch(self, request: Request, call_next) -> Response:
         """Process request with rate limiting.

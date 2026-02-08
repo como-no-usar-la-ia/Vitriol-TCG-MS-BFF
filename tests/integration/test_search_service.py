@@ -328,7 +328,10 @@ async def test_search_pagination(
 async def test_search_missing_tenant_header(
     search_client: AsyncClient,
 ):
-    """Test that requests without tenant header use default tenant (MVP behavior)."""
+    """Test that requests without tenant header return 400.
+
+    The Search Service requires X-Tenant-ID header for all requests.
+    """
     search_client.headers.pop("X-Tenant-ID", None)
 
     response = await search_client.post(
@@ -336,10 +339,8 @@ async def test_search_missing_tenant_header(
         json={"query": "Lightning"},
     )
 
-    # MVP behavior: uses default tenant when header is missing
-    assert response.status_code == 200
-    data = response.json()
-    assert "items" in data
+    # Search service requires X-Tenant-ID header
+    assert response.status_code == 400
 
 
 @pytest.mark.integration

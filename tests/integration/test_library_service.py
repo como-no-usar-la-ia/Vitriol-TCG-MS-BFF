@@ -104,7 +104,7 @@ async def test_library_update_item(
         "condition": "near_mint",
     }
 
-    response = await library_client.put(
+    response = await library_client.patch(
         f"/library/items/{item_id}",
         json=update_data,
     )
@@ -118,14 +118,24 @@ async def test_library_update_item(
 @pytest.mark.integration
 async def test_library_delete_item(
     library_client: AsyncClient,
+    catalog_client: AsyncClient,
 ):
     """Test deleting a library item."""
-    # First, create a temporary item
-    # (This assumes the service allows creation with any catalog_item_id)
+    # Get a real catalog card ID for the FK constraint
+    catalog_resp = await catalog_client.get(
+        "/catalog/items",
+        params={"game_code": "mtg", "name": "Island", "limit": 1},
+    )
+    if catalog_resp.status_code != 200 or not catalog_resp.json():
+        pytest.skip("Could not get catalog card for test")
+
+    catalog_card_id = str(catalog_resp.json()[0]["id"])
+
+    # Create a temporary item
     create_response = await library_client.post(
         "/library/items",
         json={
-            "catalog_item_id": str(uuid4()),
+            "catalog_card_id": catalog_card_id,
             "quantity": 1,
             "condition": "near_mint",
         },
@@ -313,8 +323,8 @@ async def test_library_location_stats(
     assert response.status_code == 200
     data = response.json()
 
-    assert "item_count" in data
-    assert "total_value" in data
+    assert "total_items" in data
+    assert "total_cards" in data
 
     # Clean up
     await library_client.delete(f"/library/locations/{location_id}")
@@ -379,28 +389,58 @@ async def test_library_invalid_condition(
 async def test_library_pagination(
     library_client: AsyncClient,
 ):
-    """Test pagination of library items."""
-    # Get first page
+    """Test pagination of library items.
+
+    Note: FIXED - This test now correctly uses 'page' parameter (1-indexed)
+    instead of 'offset' which is not supported by Library Service.
+    """
+    # Get first page (page=1)
     response = await library_client.get(
         "/library",  # No trailing slash to avoid redirect
-        params={"limit": 5, "offset": 0},
+        params={"limit": 5, "page": 1},
     )
 
     assert response.status_code == 200
     first_page = response.json()
 
-    # Get second page
-    response = await library_client.get(
-        "/library",
-        params={"limit": 5, "offset": 5},
-    )
+    # Get total count to determine pagination behavior
+    total_items = first_page.get("total", 0)
+    first_page_items = len(first_page.get("items", []))
 
-    assert response.status_code == 200
-    second_page = response.json()
+    # FIXED: Only test second page if we have more items than the first page
+    if total_items > first_page_items:
+        # Get second page (page=2)
+        response = await library_client.get(
+            "/library",
+            params={"limit": 5, "page": 2},  # FIXED: Use page instead of offset
+        )
 
-    # If there are enough items, pages should be different
-    if len(first_page["items"]) >= 5 and len(second_page["items"]) >= 5:
-        assert first_page["items"][0]["id"] != second_page["items"][0]["id"]
+        assert response.status_code == 200
+        second_page = response.json()
+
+        second_page_items = len(second_page.get("items", []))
+
+        # FIXED: Only verify different items if second page has items
+        if second_page_items > 0:
+            # Pages should have different items (not equal sets of IDs)
+            first_page_ids = {item["id"] for item in first_page["items"]}
+            second_page_ids = {item["id"] for item in second_page["items"]}
+            assert first_page_ids.isdisjoint(second_page_ids), \
+                "First and second page should have completely different items"
+    else:
+        # FIXED: When we have few items, just verify pagination doesn't crash
+        # and returns expected (possibly empty) results
+        response = await library_client.get(
+            "/library",
+            params={"limit": 5, "page": 2},  # FIXED: Use page instead of offset
+        )
+
+        assert response.status_code == 200
+        second_page = response.json()
+
+        # Second page should be empty or have fewer items since we page beyond total
+        assert len(second_page.get("items", [])) == 0, \
+            "Second page should be empty when page exceeds available items"
 
 
 # ================================================================================

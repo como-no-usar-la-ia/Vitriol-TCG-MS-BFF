@@ -16,6 +16,7 @@ from nats.js.errors import NotFoundError
 from structlog import get_logger
 
 from bff_service.api.websocket.manager import get_connection_manager
+from bff_service.config import get_settings
 
 logger = get_logger(__name__)
 
@@ -69,6 +70,10 @@ class WebSocketBroadcastConsumer:
 
         Creates/updates durable consumer and begins fetching messages.
         """
+        from bff_service.config import get_settings
+
+        settings = get_settings()
+
         # Configure durable consumer
         config = ConsumerConfig(
             durable_name=self._consumer_name,
@@ -109,7 +114,7 @@ class WebSocketBroadcastConsumer:
         # Message processing loop
         while self._running:
             try:
-                messages = await self._subscription.fetch(batch=10, timeout=5)
+                messages = await self._subscription.fetch(batch=settings.nats_batch_size, timeout=5)
 
                 # Check if we should still be running
                 if not self._running:
@@ -187,7 +192,7 @@ class WebSocketBroadcastConsumer:
             ws_message = self._event_to_ws_message(subject, event_data)
 
             # Broadcast to user's WebSocket connections
-            manager = get_connection_manager()
+            manager = get_connection_manager(get_settings())
             recipients = await manager.broadcast_to_user(
                 user_id=user_id,
                 data=ws_message,
@@ -216,7 +221,8 @@ class WebSocketBroadcastConsumer:
                 subject=msg.subject,
             )
             # Negative acknowledgment with delay for retry
-            await msg.nak(delay=5)
+            settings = get_settings()
+            await msg.nak(delay=settings.nats_nak_delay)
 
     def _event_to_ws_message(self, subject: str, event_data: dict[str, Any]) -> dict[str, Any]:
         """Convert NATS event to WebSocket message format.

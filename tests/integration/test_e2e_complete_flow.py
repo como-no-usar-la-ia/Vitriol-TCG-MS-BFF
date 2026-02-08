@@ -32,11 +32,20 @@ async def test_e2e_complete_card_ingestion_flow(
 ):
     """Test complete flow: Ingest → Catalog → Library.
 
-    This test verifies:
+    This test verifies the END-TO-END flow:
     1. Submit card through Ingest Service
-    2. Wait for Catalog to resolve it
-    3. Wait for Library to store it
-    4. Verify card is searchable through Search Service
+    2. Wait for Catalog consumer to resolve it (via NATS)
+    3. Wait for Library consumer to store it (via NATS)
+    4. Verify card is actually in the library
+
+    Requirements:
+    - Catalog consumer must be running (catalog-service consumer)
+    - Library consumer must be running (library-service consumer)
+    - Catalog Outbox Relay must be running (catalog-service outbox-relay)
+    - Catalog must have the card in its database
+
+    Note: condition_enum bug was fixed in Library Service (2026-02-07).
+    Note: Batch completion bug was fixed in Catalog Service (2026-02-07).
     """
     # Step 1: Submit card ingestion
     ingest_response = await ingest_client.post(
@@ -47,40 +56,77 @@ async def test_e2e_complete_card_ingestion_flow(
         },
     )
 
-    # Service has a bug with status_enum column - may return 500
-    if ingest_response.status_code not in [202, 500]:
-        pytest.skip(f"Unexpected status: {ingest_response.status_code}")
-
-    if ingest_response.status_code == 500:
-        pytest.skip("Service has bug with status_enum column")
+    # If Ingest service has issues, skip
+    if ingest_response.status_code not in [202]:
+        pytest.skip(f"Unexpected status: {ingest_response.status_code} - {ingest_response.text}")
 
     batch_data = ingest_response.json()
     batch_id = batch_data["batch_id"]
 
-    # Step 2: Wait for ingestion to complete
-    max_wait = 30  # seconds
+    # Step 2: Wait for ingestion to complete (max 45 seconds for full E2E flow)
+    max_wait = 45  # seconds - more time for Library consumer
     waited = 0
     interval = 1
+    final_status = None
 
     while waited < max_wait:
         status_response = await ingest_client.get(f"/ingest/{batch_id}")
 
         if status_response.status_code == 200:
             status_data = status_response.json()
-            if status_data.get("status") in ["completed", "failed"]:
+            final_status = status_data.get("status")
+            if final_status in ["completed", "failed"]:
                 break
 
         await asyncio.sleep(interval)
         waited += interval
 
-    # Step 3: Check if card was added to library
-    # Note: This assumes the card was successfully resolved and added
-    library_response = await library_client.get("/library", params={"limit": 50})
+    # Check if consumers are running
+    if final_status == "pending":
+        pytest.skip(f"Ingestion timed out in 'pending' state after {max_wait}s - "
+                    f"Catalog/Library consumers may not be running. "
+                    f"Start them with: catalog-service consumer & library-service consumer")
+    elif final_status == "failed":
+        pytest.fail(f"Ingestion failed - check Catalog/Library service logs")
 
-    if library_response.status_code == 200:
-        library_data = library_response.json()
-        # We should have at least some items (maybe not the exact one we added)
-        assert "items" in library_data
+    assert final_status == "completed", f"Ingestion did not complete successfully, got status: {final_status}"
+
+    # Step 3: Verify items were resolved
+    status_response = await ingest_client.get(f"/ingest/{batch_id}")
+    status_data = status_response.json()
+    assert status_data.get("resolved_items", 0) > 0, "No items were resolved by Catalog"
+
+    # Step 4: Get the catalog_item_id from the resolved item
+    items = status_data.get("items", [])
+    assert len(items) > 0, "No items in ingestion response"
+
+    resolved_item = items[0]
+    assert resolved_item.get("status") in ["resolved"], f"Item not resolved, got: {resolved_item.get('status')}"
+    catalog_item_id = resolved_item.get("catalog_item_id")
+    assert catalog_item_id is not None, "No catalog_item_id in resolved item"
+
+    # Step 5: Verify the card is ACTUALLY in the library (this is the real E2E check)
+    library_response = await library_client.get(
+        "/library",
+        params={"catalog_card_id": catalog_item_id, "limit": 10}
+    )
+
+    assert library_response.status_code == 200, f"Library request failed: {library_response.status_code}"
+    library_data = library_response.json()
+    assert "items" in library_data, "No 'items' key in library response"
+
+    # Find the item with matching catalog_item_id
+    matching_items = [
+        item for item in library_data["items"]
+        if item.get("catalog_item_id") == catalog_item_id
+    ]
+
+    assert len(matching_items) > 0, f"Card with catalog_item_id {catalog_item_id} not found in library. Library items: {library_data.get('items', [])[:3]}"
+
+    # Verify the item details
+    added_item = matching_items[0]
+    assert added_item.get("quantity") >= sample_ingestion_item["quantity"], \
+        f"Quantity mismatch: expected >= {sample_ingestion_item['quantity']}, got {added_item.get('quantity')}"
 
 
 @pytest.mark.integration
@@ -169,28 +215,35 @@ async def test_e2e_catalog_to_library_workflow(
     add_response = await library_client.post(
         "/library/items",
         json={
-            "catalog_item_id": catalog_item_id,
+            "catalog_card_id": catalog_item_id,  # FIXED: was catalog_item_id
             "quantity": 4,
             "condition": "near_mint",
             "language": "en",
         },
     )
 
-    # May fail if card already exists or other validation
-    assert add_response.status_code in [201, 400, 409, 422]
+    # FIXED: Removed 422 (validation error) - the request should be valid
+    # May fail if card already exists (409) or other business logic (400)
+    assert add_response.status_code in [201, 400, 409], f"Unexpected status: {add_response.status_code} - {add_response.text}"
 
     # Step 3: Verify it's in library (if add was successful)
     if add_response.status_code == 201:
-        # Try to find it in library
+        created_data = add_response.json()
+        assert "id" in created_data, "Created item should have an ID"
+
+        # Try to find it in library using the catalog_card_id parameter
         library_response = await library_client.get(
             "/library",
-            params={"catalog_item_id": catalog_item_id, "limit": 50},
+            params={"catalog_card_id": catalog_item_id, "limit": 50},  # FIXED: was catalog_item_id
         )
 
         if library_response.status_code == 200:
             library_data = library_response.json()
             # Should find the item we just added
             assert "items" in library_data
+            # FIXED: Verify the item we created is actually in the list
+            assert any(item["id"] == created_data["id"] for item in library_data["items"]), \
+                "Created item not found in library list"
 
 
 @pytest.mark.integration
