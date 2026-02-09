@@ -345,6 +345,9 @@ class LibraryServiceClient(BaseServiceClient):
             user_id=user_id,
         )
 
+        # Library Service returns {"locations": [...], "total": N}
+        if isinstance(result, dict):
+            return result.get("locations", [])
         return result if isinstance(result, list) else []
 
     async def create_location(
