@@ -14,6 +14,7 @@ from uuid import UUID
 from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.observability.logging_config import log_workflow_event
 from bff_service.api.streaming import stream_ndjson, stream_sse
 from bff_service.config import get_settings
 from bff_service.services.library_client import LibraryServiceClient
@@ -36,6 +37,7 @@ class LibraryItemResponse(BaseModel):
     card_name: str
     quantity: int
     condition: str | None = None
+    condition_enum: str | None = None  # String value of condition enum from DB
     language: str | None = None
     is_foil: bool = False
     location_id: str | None = None
@@ -370,7 +372,7 @@ async def add_library_item(
     client = LibraryServiceClient()
 
     try:
-        return await client.add_item(
+        result = await client.add_item(
             catalog_card_id=item_data.catalog_card_id,
             quantity=item_data.quantity,
             condition=item_data.condition,
@@ -380,6 +382,18 @@ async def add_library_item(
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
+
+        # Log workflow event
+        log_workflow_event(
+            event="item_added",
+            workflow="library_management",
+            entity_type="library_item",
+            entity_id=result.get("id"),
+            item_name=result.get("card_name"),
+            quantity=item_data.quantity,
+        )
+
+        return result
     finally:
         await client.close()
 
@@ -415,7 +429,7 @@ async def update_library_item(
     client = LibraryServiceClient()
 
     try:
-        return await client.update_item(
+        result = await client.update_item(
             item_id=item_id,
             quantity=item_data.quantity,
             condition=item_data.condition,
@@ -425,6 +439,17 @@ async def update_library_item(
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
+
+        # Log workflow event
+        log_workflow_event(
+            event="item_updated",
+            workflow="library_management",
+            entity_type="library_item",
+            entity_id=item_id,
+            item_name=result.get("card_name") if result else None,
+        )
+
+        return result
     finally:
         await client.close()
 
@@ -456,6 +481,14 @@ async def delete_library_item(
             item_id=item_id,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
+        )
+
+        # Log workflow event
+        log_workflow_event(
+            event="item_deleted",
+            workflow="library_management",
+            entity_type="library_item",
+            entity_id=item_id,
         )
     finally:
         await client.close()
@@ -565,13 +598,25 @@ async def create_library_location(
     client = LibraryServiceClient()
 
     try:
-        return await client.create_location(
+        result = await client.create_location(
             name=location_data.name,
             location_type=location_data.location_type,
             description=location_data.description,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
+
+        # Log workflow event
+        log_workflow_event(
+            event="location_created",
+            workflow="library_management",
+            entity_type="location",
+            entity_id=result.get("id"),
+            location_name=location_data.name,
+            location_type=location_data.location_type,
+        )
+
+        return result
     finally:
         await client.close()
 

@@ -1,6 +1,6 @@
 """SQLAlchemy models for authentication tables."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from uuid import UUID, uuid4
 
@@ -183,3 +183,62 @@ class AuthAuditLog(Base):
 
     # Relationships
     user: Mapped["AuthUser"] = relationship("AuthUser", back_populates="audit_logs")
+
+
+class AuditLog(Base):
+    """General audit log for BFF service events.
+
+    Provides persistent audit trail for all important service events including:
+    - Authentication events (login, logout, token refresh)
+    - Workflow events (item CRUD, location management)
+    - Security events (permission denials, suspicious activity)
+
+    Maps to: audit_log
+    """
+
+    __tablename__ = "audit_log"
+
+    # Primary key
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+
+    # Service identification
+    service_name: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="bff-service"
+    )
+
+    # Event details
+    event_type: Mapped[str] = mapped_column(
+        String(100), nullable=False
+    )  # login_success, item_added, item_deleted, etc.
+    event_category: Mapped[str] = mapped_column(
+        String(50), nullable=False
+    )  # auth, workflow, security
+    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Context
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    user_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+
+    # Request info
+    request_id: Mapped[str | None] = mapped_column(String(100))
+    correlation_id: Mapped[str | None] = mapped_column(String(100))
+    ip_address: Mapped[str | None] = mapped_column(String(45))  # IPv6 compatible
+    user_agent: Mapped[str | None] = mapped_column(String(500))
+
+    # Event details
+    details: Mapped[dict | None] = mapped_column(JSONB)
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+    # Timestamps
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: utc_now() + timedelta(days=90),
+    )

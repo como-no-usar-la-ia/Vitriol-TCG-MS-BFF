@@ -32,7 +32,7 @@ class IngestItemRequest(BaseModel):
 class IngestRequest(BaseModel):
     """Request schema for card ingestion."""
 
-    source: str = Field("paste", pattern="^(scan|csv|import|paste)$", description="Source of ingestion")
+    source: str = Field("paste", pattern="^(scan|csv|import|paste|api)$", description="Source of ingestion")
     tcg: str | None = Field(None, pattern="^(mtg|pokemon|yugioh)$", description="TCG type hint")
     items: list[IngestItemRequest] = Field(..., min_length=1, max_length=500, description="Items to ingest")
     idempotency_key: str | None = Field(None, max_length=100, description="Idempotency key")

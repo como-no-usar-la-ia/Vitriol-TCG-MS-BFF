@@ -13,6 +13,7 @@ from bff_service.db.session import get_async_session
 from bff_service.security import auth_rate_limit
 from bff_service.security.auth_rate_limit import get_auth_rate_limiter
 from bff_service.services.auth_service import AuthService
+from bff_service.services.audit_service import AuditService
 
 
 async def get_db_session() -> AsyncSession:
@@ -213,6 +214,21 @@ async def get_auth_rate_limiter_dep():
 AuthRateLimiterDep = Annotated[auth_rate_limit.AuthRateLimiter, Depends(get_auth_rate_limiter_dep)]
 
 
+async def get_audit_service(session: DbSession) -> AuditService:
+    """Get an audit service instance.
+
+    Args:
+        session: Database session
+
+    Returns:
+        AuditService instance
+    """
+    return AuditService()
+
+
+AuditServiceDep = Annotated[AuditService, Depends(get_audit_service)]
+
+
 __all__ = [
     "get_db_session",
     "DbSession",
@@ -225,4 +241,6 @@ __all__ = [
     "AdminUser",
     "get_auth_service",
     "AuthServiceDep",
+    "get_audit_service",
+    "AuditServiceDep",
 ]
