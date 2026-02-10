@@ -8,6 +8,7 @@ Provides common functionality for all service clients including:
 """
 
 import asyncio
+import time
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 from uuid import UUID
@@ -16,6 +17,7 @@ import httpx
 from structlog import get_logger
 
 from bff_service.config import get_settings
+from bff_service.observability.logging_config import log_query_event
 
 logger = get_logger(__name__)
 
@@ -236,6 +238,7 @@ class BaseServiceClient:
         url = path if path.startswith("http") else path
 
         last_error: Exception | None = None
+        start_time = time.perf_counter()
 
         for attempt in range(self._max_retries + 1):
             try:
@@ -246,11 +249,34 @@ class BaseServiceClient:
                     json=json_data,
                     headers=request_headers,
                 )
+                duration_ms = int((time.perf_counter() - start_time) * 1000)
+
+                # Log successful query
+                log_query_event(
+                    event="query_completed",
+                    target_service=self._service_name,
+                    method=method,
+                    path=path,
+                    status_code=response.status_code,
+                    duration_ms=duration_ms,
+                    attempt=attempt + 1,
+                )
+
                 return self._handle_response(response)
 
             except httpx.TimeoutException as e:
+                duration_ms = int((time.perf_counter() - start_time) * 1000)
                 last_error = ServiceTimeoutError(
                     f"Request timeout: {e}", self._service_name
+                )
+                log_query_event(
+                    event="query_failed",
+                    target_service=self._service_name,
+                    method=method,
+                    path=path,
+                    error="timeout",
+                    duration_ms=duration_ms,
+                    attempt=attempt + 1,
                 )
                 logger.warning(
                     "Service request timeout",
@@ -261,8 +287,18 @@ class BaseServiceClient:
                 )
 
             except httpx.NetworkError as e:
+                duration_ms = int((time.perf_counter() - start_time) * 1000)
                 last_error = ServiceUnavailableError(
                     f"Network error: {e}", self._service_name
+                )
+                log_query_event(
+                    event="query_failed",
+                    target_service=self._service_name,
+                    method=method,
+                    path=path,
+                    error="network_error",
+                    duration_ms=duration_ms,
+                    attempt=attempt + 1,
                 )
                 logger.warning(
                     "Service network error",
@@ -273,8 +309,19 @@ class BaseServiceClient:
                 )
 
             except httpx.HTTPStatusError as e:
+                duration_ms = int((time.perf_counter() - start_time) * 1000)
                 # Don't retry client errors (4xx)
                 if e.response.status_code in self.NON_RETRYABLE_STATUS_CODES:
+                    log_query_event(
+                        event="query_failed",
+                        target_service=self._service_name,
+                        method=method,
+                        path=path,
+                        status_code=e.response.status_code,
+                        error=f"http_status_{e.response.status_code}",
+                        duration_ms=duration_ms,
+                        attempt=attempt + 1,
+                    )
                     raise _status_code_to_error(
                         e.response.status_code,
                         self._service_name,
@@ -285,6 +332,16 @@ class BaseServiceClient:
                     e.response.status_code,
                     self._service_name,
                     e.response.text,
+                )
+                log_query_event(
+                    event="query_failed",
+                    target_service=self._service_name,
+                    method=method,
+                    path=path,
+                    status_code=e.response.status_code,
+                    error=f"http_status_{e.response.status_code}",
+                    duration_ms=duration_ms,
+                    attempt=attempt + 1,
                 )
                 logger.warning(
                     "Service returned error status",

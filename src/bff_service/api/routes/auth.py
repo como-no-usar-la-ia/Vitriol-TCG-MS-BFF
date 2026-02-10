@@ -18,14 +18,18 @@ from bff_service.api.dependencies import (
     AuthCurrentUser,
     AuthRateLimiterDep,
     AuthServiceDep,
+    AuditServiceDep,
     CurrentUser,
     DbSession,
 )
+from bff_service.observability.logging_config import log_audit_event
+from bff_service.security.jwt import JWTService
 from mtcg_common.security.password_strength import (
     get_error_message,
     validate_password as validate_password_strength,
 )
 from bff_service.db.models import AuthUser
+from bff_service.services.audit_service import AuditService
 from bff_service.services.auth_service import (
     AuthError,
     AuditEvent,
@@ -255,6 +259,8 @@ async def login(
     request_data: LoginRequest,
     request: Request,  # type: ignore[name-defined]
     auth_service: AuthServiceDep,
+    audit_service: AuditServiceDep,
+    db_session: DbSession,
     rate_limiter: AuthRateLimiterDep,
 ) -> dict:
     """Authenticate a user and return tokens.
@@ -265,6 +271,8 @@ async def login(
         request_data: Login data (email, password)
         request: FastAPI request
         auth_service: Authentication service
+        audit_service: Audit service
+        db_session: Database session
         rate_limiter: Auth rate limiter
 
     Returns:
@@ -286,6 +294,8 @@ async def login(
     user_agent = request.headers.get("user-agent")
     forwarded = request.headers.get("X-Forwarded-For")
     ip_address = forwarded.split(",")[0] if forwarded else request.client.host  # type: ignore[assignment]
+    request_id = getattr(request.state, "request_id", None)  # type: ignore[attr-defined]
+    correlation_id = getattr(request.state, "correlation_id", None)  # type: ignore[attr-defined]
 
     try:
         token_pair = await auth_service.authenticate_user(
@@ -294,12 +304,45 @@ async def login(
             device_info=user_agent,
             ip_address=ip_address,
             user_agent=user_agent,
-            request_id=getattr(request.state, "request_id", None),  # type: ignore[attr-defined]
+            request_id=request_id,
         )
+
+        # Extract tenant_id and user_id from the access token
+        jwt_service = JWTService()
+        token_payload = jwt_service.decode_token(token_pair.access_token)
+
+        # Audit log for successful login
+        await audit_service.log_auth_event(
+            session=db_session,
+            event_type="login_success",
+            tenant_id=str(token_payload.tenant_id),
+            user_id=token_payload.sub,
+            success=True,
+            request_id=request_id,
+            correlation_id=correlation_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
         # Record successful attempt
         rate_limiter.record_attempt(request, email=request_data.email, success=True)
         return token_pair.model_dump()
     except (InvalidCredentialsError, UserInactiveError) as e:
+        # Audit log for failed login
+        await audit_service.log_auth_event(
+            session=db_session,
+            event_type="login_failed",
+            tenant_id="default",  # Unknown tenant before auth
+            user_id=None,
+            success=False,
+            error_message=e.message,
+            request_id=request_id,
+            correlation_id=correlation_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            email=request_data.email,
+        )
+
         # Record failed attempt
         rate_limiter.record_attempt(request, email=request_data.email, success=False)
         raise HTTPException(
@@ -320,6 +363,8 @@ async def refresh(
     request_data: RefreshTokenRequest,
     request: Request,  # type: ignore[name-defined]
     auth_service: AuthServiceDep,
+    audit_service: AuditServiceDep,
+    db_session: DbSession,
 ) -> dict:
     """Refresh an access token using a refresh token.
 
@@ -329,6 +374,8 @@ async def refresh(
         request_data: Refresh token data
         request: FastAPI request
         auth_service: Authentication service
+        audit_service: Audit service
+        db_session: Database session
 
     Returns:
         New token pair with access_token, refresh_token, expires_in
@@ -340,16 +387,49 @@ async def refresh(
     forwarded = request.headers.get("X-Forwarded-For")
     ip_address = forwarded.split(",")[0] if forwarded else request.client.host  # type: ignore[assignment]
     user_agent = request.headers.get("user-agent")
+    request_id = getattr(request.state, "request_id", None)  # type: ignore[attr-defined]
+    correlation_id = getattr(request.state, "correlation_id", None)  # type: ignore[attr-defined]
 
     try:
         token_pair = await auth_service.refresh_token(
             refresh_token=request_data.refresh_token,
             ip_address=ip_address,
             user_agent=user_agent,
-            request_id=getattr(request.state, "request_id", None),  # type: ignore[attr-defined]
+            request_id=request_id,
         )
+
+        # Extract tenant_id and user_id from the new access token
+        jwt_service = JWTService()
+        token_payload = jwt_service.decode_token(token_pair.access_token)
+
+        # Audit log for successful token refresh
+        await audit_service.log_auth_event(
+            session=db_session,
+            event_type="token_refresh_success",
+            tenant_id=str(token_payload.tenant_id),
+            user_id=token_payload.sub,
+            success=True,
+            request_id=request_id,
+            correlation_id=correlation_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
         return token_pair.model_dump()
     except (InvalidTokenError, UserInactiveError) as e:
+        # Audit log for failed token refresh
+        await audit_service.log_auth_event(
+            session=db_session,
+            event_type="token_refresh_failed",
+            tenant_id="default",
+            user_id=None,
+            success=False,
+            error_message=e.message,
+            request_id=request_id,
+            correlation_id=correlation_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": e.message, "code": e.code},
@@ -369,6 +449,8 @@ async def logout(
     request_data: RefreshTokenRequest,
     request: Request,  # type: ignore[name-defined]
     auth_service: AuthServiceDep,
+    audit_service: AuditServiceDep,
+    db_session: DbSession,
 ) -> None:
     """Revoke a refresh token (logout).
 
@@ -378,6 +460,8 @@ async def logout(
         request_data: Refresh token to revoke
         request: FastAPI request
         auth_service: Authentication service
+        audit_service: Audit service
+        db_session: Database session
 
     Raises:
         400: If refresh token is not found
@@ -386,12 +470,37 @@ async def logout(
     forwarded = request.headers.get("X-Forwarded-For")
     ip_address = forwarded.split(",")[0] if forwarded else request.client.host  # type: ignore[assignment]
     user_agent = request.headers.get("user-agent")
+    request_id = getattr(request.state, "request_id", None)  # type: ignore[attr-defined]
+    correlation_id = getattr(request.state, "correlation_id", None)  # type: ignore[attr-defined]
+
+    # Get user info from token before revoking
+    jwt_service = JWTService()
+    try:
+        token_payload = jwt_service.decode_token(request_data.refresh_token)
+        tenant_id = str(token_payload.tenant_id) if hasattr(token_payload, "tenant_id") else "default"
+        user_id = token_payload.sub if hasattr(token_payload, "sub") else None
+    except Exception:
+        tenant_id = "default"
+        user_id = None
 
     await auth_service.revoke_token(
         refresh_token=request_data.refresh_token,
         ip_address=ip_address,
         user_agent=user_agent,
-        request_id=getattr(request.state, "request_id", None),  # type: ignore[attr-defined]
+        request_id=request_id,
+    )
+
+    # Audit log for logout
+    await audit_service.log_auth_event(
+        session=db_session,
+        event_type="logout",
+        tenant_id=tenant_id,
+        user_id=user_id,
+        success=True,
+        request_id=request_id,
+        correlation_id=correlation_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
     )
 
 

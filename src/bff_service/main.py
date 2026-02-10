@@ -12,6 +12,7 @@ from bff_service.api.middleware.websocket_compat import JWTAuthMiddlewareASGI
 from bff_service.api.middleware.ip_block import IPBlockService, set_ip_block_service
 from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
 from bff_service.api.middleware.rate_limit import RateLimitMiddleware
+from bff_service.api.middleware.request_logging import RequestLoggingMiddleware
 from bff_service.api.middleware.security_headers import (
     SecurityHeadersConfig,
     SecurityHeadersMiddleware,
@@ -28,6 +29,7 @@ from bff_service.api.websocket.routes import router as websocket_router
 from bff_service.config import get_settings
 from bff_service.db import init_db
 from bff_service.observability.tracing import init_tracing, instrument_fastapi
+from mtcg_common.logging import configure_logging
 from mtcg_common.metrics import (
     PrometheusASGIMiddleware,
     init_metrics,
@@ -44,6 +46,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Handles startup and shutdown events.
     """
     settings = get_settings()
+
+    # Configure structured logging first (before any other logging)
+    configure_logging(
+        service_name="bff-service",
+        environment=settings.environment if hasattr(settings, "environment") else "development",
+        log_level=settings.log_level,
+        json_format=True,
+    )
+
     logger.info(
         "Starting BFF API Gateway",
         version="0.0.1",
@@ -175,6 +186,10 @@ def create_app() -> FastAPI:
             "/ingest/health",
         ],
     )
+
+    # Add request logging middleware (HTTP + WebSocket)
+    # Must be AFTER JWTAuthMiddlewareASGI to access user context
+    app.add_middleware(RequestLoggingMiddleware)
 
     # Instrument FastAPI with OpenTelemetry for automatic tracing
     instrument_fastapi(app)
