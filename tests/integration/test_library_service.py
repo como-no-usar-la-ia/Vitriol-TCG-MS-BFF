@@ -13,7 +13,7 @@ from httpx import AsyncClient
 
 from .conftest import (
     assert_valid_library_item,
-    TEST_TENANT_ID,
+    TEST_TENANT_CODE,
     TEST_USER_ID,
 )
 

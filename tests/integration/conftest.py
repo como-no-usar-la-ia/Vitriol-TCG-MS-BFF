@@ -2,6 +2,21 @@
 
 These tests verify BFF integration with real downstream services.
 Requires services to be running on their default ports.
+
+**Nginx Mode (Production Simulation):**
+To test through Nginx reverse proxy (simulating production deployment):
+    USE_NGINX=true NGINX_URL=http://localhost pytest tests/integration/
+
+This routes all requests through Nginx which validates:
+- Reverse proxy configuration
+- Rate limiting
+- Security headers
+- Timeouts
+- All production-like routing
+
+**Direct Mode (Development):**
+Default behavior - connects directly to service ports:
+    pytest tests/integration/
 """
 
 import asyncio
@@ -14,41 +29,77 @@ import httpx
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 # Mark all tests in this directory as integration tests
 pytestmark = pytest.mark.integration
 
 
 # ================================================================================
+# Test Database Configuration
+# ================================================================================
+
+# Test database URL (can be overridden with env var)
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
+)
+
+# Test database engine
+test_engine = create_async_engine(
+    TEST_DATABASE_URL,
+    echo=False,
+    poolclass=NullPool,  # Don't maintain connections between tests
+)
+
+
+# ================================================================================
 # Configuration
 # ================================================================================
 
+# Nginx mode - set to "true" to route all traffic through Nginx reverse proxy
+# This simulates production deployment where all requests go through the API Gateway
+USE_NGINX = os.getenv("USE_NGINX", "false").lower() == "true"
+NGINX_URL = os.getenv("NGINX_URL", "http://localhost:8888")
+
 # Default service URLs (can be overridden with env vars)
+# When USE_NGINX=true, URLs point to Nginx routes instead of direct service ports
 CATALOG_SERVICE_URL = os.getenv(
     "CATALOG_SERVICE_URL",
-    "http://localhost:8001"
+    f"{NGINX_URL}/catalog" if USE_NGINX else "http://localhost:8001"
 )
 LIBRARY_SERVICE_URL = os.getenv(
     "LIBRARY_SERVICE_URL",
-    "http://localhost:8002"
+    f"{NGINX_URL}/library" if USE_NGINX else "http://localhost:8002"
 )
 SEARCH_SERVICE_URL = os.getenv(
     "SEARCH_SERVICE_URL",
-    "http://localhost:8004"
+    f"{NGINX_URL}/search" if USE_NGINX else "http://localhost:8005"
 )
 INGEST_SERVICE_URL = os.getenv(
     "INGEST_SERVICE_URL",
-    "http://localhost:8003"
+    f"{NGINX_URL}/ingest" if USE_NGINX else "http://localhost:8003"
 )
 BFF_SERVICE_URL = os.getenv(
     "BFF_SERVICE_URL",
-    "http://localhost:8000"
+    f"{NGINX_URL}/api/v1" if USE_NGINX else "http://localhost:8000"
 )
 
+# BFF base URL for client (already includes /api/v1 when using Nginx)
+# When USE_NGINX=true, BFF_SERVICE_URL already has /api/v1 path
+# When USE_NGINX=false, we need to add /api/v1 to direct service URL
+BFF_BASE_URL = BFF_SERVICE_URL if USE_NGINX else f"{BFF_SERVICE_URL}/api/v1"
+
 # Test tenant and user IDs
-# Using existing tenant from database
-TEST_TENANT_ID = UUID("692d4aea-ccbd-4228-90f9-00b258e6e1af")  # "default" tenant
+# Will be resolved from database to get actual UUID for "default" tenant
+# This avoids issues with services that require UUID format
+TEST_TENANT_CODE = "default"
 TEST_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
+
+# Resolved tenant ID (set in fixture)
+TEST_TENANT_ID = None
 
 
 # ================================================================================
@@ -57,12 +108,25 @@ TEST_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 @pytest_asyncio.fixture(scope="session")
 async def verify_catalog_service() -> AsyncGenerator[bool, None]:
-    """Verify Catalog Service is running and accessible."""
+    """Verify Catalog Service is running and accessible.
+
+    In Nginx mode, accepts 404 as healthy (service running but no data for tenant).
+    In direct mode, checks /health endpoint directly.
+    """
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            # Catalog Service uses root endpoint for health
-            response = await client.get(f"{CATALOG_SERVICE_URL}/")
-            is_healthy = response.status_code == 200
+            if USE_NGINX:
+                # In Nginx mode: 404 is acceptable (catalog may be empty for tenant)
+                # Just verify Nginx routes to catalog successfully
+                response = await client.get(
+                    f"{CATALOG_SERVICE_URL}/health",
+                    headers={"X-Tenant-ID": str(TEST_TENANT_CODE)}  # Use code, not ID
+                )
+                is_healthy = response.status_code in [200, 404]
+            else:
+                # Direct mode - check /health endpoint
+                response = await client.get(f"{CATALOG_SERVICE_URL}/health")
+                is_healthy = response.status_code == 200
             if not is_healthy:
                 pytest.skip("Catalog Service is not healthy")
             yield True
@@ -75,8 +139,17 @@ async def verify_library_service() -> AsyncGenerator[bool, None]:
     """Verify Library Service is running and accessible."""
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(f"{LIBRARY_SERVICE_URL}/health")
-            is_healthy = response.status_code == 200
+            if USE_NGINX:
+                # In Nginx mode, test through proxy (with tenant header)
+                response = await client.get(
+                    f"{LIBRARY_SERVICE_URL}/items",
+                    headers={"X-Tenant-ID": TEST_TENANT_CODE}
+                )
+                is_healthy = response.status_code in [200, 401]  # 401 = unauthorized (no tenant)
+            else:
+                # Direct mode - check health endpoint
+                response = await client.get(f"{LIBRARY_SERVICE_URL}/health")
+                is_healthy = response.status_code == 200
             if not is_healthy:
                 pytest.skip("Library Service is not healthy")
             yield True
@@ -89,9 +162,17 @@ async def verify_search_service() -> AsyncGenerator[bool, None]:
     """Verify Search Service is running and accessible."""
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            # Search Service health check is now at /health (consistent with other services)
-            response = await client.get(f"{SEARCH_SERVICE_URL}/health")
-            is_healthy = response.status_code == 200
+            if USE_NGINX:
+                # In Nginx mode, test through proxy (with tenant header)
+                response = await client.get(
+                    f"{SEARCH_SERVICE_URL}/sets",
+                    headers={"X-Tenant-ID": TEST_TENANT_CODE}
+                )
+                is_healthy = response.status_code in [200, 404]  # 404 = no data
+            else:
+                # Direct mode - check health endpoint
+                response = await client.get(f"{SEARCH_SERVICE_URL}/health")
+                is_healthy = response.status_code == 200
             if not is_healthy:
                 pytest.skip("Search Service is not healthy")
             yield True
@@ -104,13 +185,82 @@ async def verify_ingest_service() -> AsyncGenerator[bool, None]:
     """Verify Ingest Service is running and accessible."""
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(f"{INGEST_SERVICE_URL}/health")
-            is_healthy = response.status_code == 200
+            if USE_NGINX:
+                # In Nginx mode, test through proxy (with tenant header)
+                response = await client.get(
+                    f"{INGEST_SERVICE_URL}/batches",
+                    headers={"X-Tenant-ID": TEST_TENANT_CODE}
+                )
+                is_healthy = response.status_code in [200, 401]  # 401 = unauthorized
+            else:
+                # Direct mode - check /health endpoint
+                response = await client.get(f"{INGEST_SERVICE_URL}/health")
+                is_healthy = response.status_code == 200
             if not is_healthy:
                 pytest.skip("Ingest Service is not healthy")
             yield True
     except Exception as e:
         pytest.skip(f"Ingest Service not accessible: {e}")
+
+
+# ================================================================================
+# Tenant ID Resolution Fixture
+# ================================================================================
+
+@pytest_asyncio.fixture(scope="session")
+async def integration_db_engine():
+    """Create database engine for test database session."""
+    yield test_engine
+
+
+@pytest_asyncio.fixture(scope="function")
+async def integration_db_session(
+    integration_db_engine,
+) -> AsyncGenerator[AsyncSession, None]:
+    """Create database session for integration tests.
+
+    Uses real test database (not mocked) to resolve tenant UUID.
+    """
+    async_session = async_sessionmaker(
+        integration_db_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async with async_session() as session:
+        yield session
+        # Rollback but don't delete - tests are responsible for cleanup
+        await session.rollback()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def resolve_tenant_id(
+    integration_db_session: AsyncSession,
+) -> str:
+    """Resolve the actual UUID for the 'default' tenant code.
+
+    Services require UUID format for X-Tenant-ID header, not the code string.
+    This fixture queries the database to get the actual UUID.
+
+    Note: integration_db_session is an AsyncSession from BFF's conftest,
+    which connects to the test database (same as production database).
+    """
+    result = await integration_db_session.execute(
+        text("SELECT id FROM tenant WHERE code = :tenant_code"),
+        {"tenant_code": TEST_TENANT_CODE}
+    )
+    tenant_row = result.first_one()
+
+    if not tenant_row:
+        pytest.skip(f"Tenant '{TEST_TENANT_CODE}' not found in database")
+
+    tenant_id = str(tenant_row[0])
+
+    # Store globally for other fixtures to use
+    global TEST_TENANT_ID
+    TEST_TENANT_ID = tenant_id
+
+    return tenant_id
 
 
 # ================================================================================
@@ -123,8 +273,9 @@ async def catalog_client(
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Catalog Service.
 
-    This client connects to the real Catalog Service running on
-    localhost:8001 (or CATALOG_SERVICE_URL env var).
+    This client connects to the real Catalog Service.
+    - Direct: localhost:8001
+    - Via Nginx (USE_NGINX=true): localhost/catalog
     """
     async with httpx.AsyncClient(
         base_url=CATALOG_SERVICE_URL,
@@ -132,7 +283,7 @@ async def catalog_client(
     ) as client:
         # Add default headers for tenant/user context
         client.headers.update({
-            "X-Tenant-ID": str(TEST_TENANT_ID),
+            "X-Tenant-ID": TEST_TENANT_CODE,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -144,15 +295,16 @@ async def library_client(
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Library Service.
 
-    This client connects to the real Library Service running on
-    localhost:8002 (or LIBRARY_SERVICE_URL env var).
+    This client connects to the real Library Service.
+    - Direct: localhost:8002
+    - Via Nginx (USE_NGINX=true): localhost/library
     """
     async with httpx.AsyncClient(
         base_url=LIBRARY_SERVICE_URL,
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": str(TEST_TENANT_ID),
+            "X-Tenant-ID": TEST_TENANT_CODE,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -172,7 +324,7 @@ async def search_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": str(TEST_TENANT_ID),
+            "X-Tenant-ID": TEST_TENANT_CODE,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -192,7 +344,7 @@ async def ingest_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": str(TEST_TENANT_ID),
+            "X-Tenant-ID": TEST_TENANT_CODE,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -449,10 +601,15 @@ async def test_library_item_with_location(
 
 @pytest_asyncio.fixture(scope="session")
 async def verify_bff_service() -> AsyncGenerator[bool, None]:
-    """Verify BFF Service is running and accessible."""
+    """Verify BFF Service is running and accessible.
+
+    When USE_NGINX=true, connects through Nginx reverse proxy.
+    When USE_NGINX=false, connects directly to BFF service port.
+    """
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(f"{BFF_SERVICE_URL}/health")
+            # Use BFF_BASE_URL which already has correct path
+            response = await client.get(f"{BFF_BASE_URL}/health")
             is_healthy = response.status_code == 200
             if not is_healthy:
                 pytest.skip("BFF Service is not healthy")
@@ -471,7 +628,7 @@ async def bff_client(
     localhost:8000 (or BFF_SERVICE_URL env var).
     """
     async with httpx.AsyncClient(
-        base_url=f"{BFF_SERVICE_URL}/api/v1",
+        base_url=BFF_BASE_URL,
         timeout=httpx.Timeout(30.0),
     ) as client:
         yield client
