@@ -309,5 +309,102 @@ class SearchServiceClient(BaseServiceClient):
         """
         return await self.get("/search/health")
 
+    async def search_unique_names(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        game_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Search for unique card names (grouped by canonical_name).
+
+        Returns card names with print_count for autocomplete
+        where you want unique names, then let user select which print.
+
+        Args:
+            query: Search query for card name
+            limit: Maximum results (1-50)
+            game_id: Filter by game ID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Response with items containing:
+            - name: Unique card name
+            - print_count: Number of different prints
+            - representative_id: ID of one card (for preview)
+            - image_uri: Preview image
+
+        Raises:
+            BadRequestError: Invalid request parameters
+            ServiceClientError: Other service errors
+        """
+        params: dict[str, Any] = {
+            "q": query,
+            "limit": min(limit, 50),
+        }
+
+        if game_id:
+            params["game_id"] = str(game_id)
+
+        logger.info(
+            "Searching unique card names",
+            query=query,
+            limit=limit,
+        )
+
+        return await self.get(
+            "/search/names",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+
+    async def get_card_versions(
+        self,
+        name: str,
+        *,
+        game_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get all versions/prints of a specific card.
+
+        Args:
+            name: Exact card name to search
+            game_id: Filter by game ID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Response with:
+            - name: Card name that was searched
+            - total: Total number of versions
+            - versions: List of all prints with set info, prices, etc.
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        params: dict[str, Any] = {
+            "name": name,
+        }
+
+        if game_id:
+            params["game_id"] = str(game_id)
+
+        logger.info(
+            "Getting card versions",
+            name=name,
+        )
+
+        return await self.get(
+            "/search/versions",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+
 
 __all__ = ["SearchServiceClient"]

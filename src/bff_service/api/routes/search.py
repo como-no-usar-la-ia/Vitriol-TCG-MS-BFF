@@ -393,6 +393,94 @@ async def get_types(
 
 
 @router.get(
+    "/search/names",
+    tags=["Search"],
+    summary="Search unique card names",
+)
+async def search_unique_names(
+    user: AuthCurrentUser,
+    q: str = Query(..., min_length=1, max_length=200, description="Search query"),
+    limit: int = Query(20, ge=1, le=50, description="Maximum results"),
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict:
+    """Search for unique card names (no duplicates).
+
+    Returns card names grouped by canonical_name with:
+    - name: The unique card name
+    - print_count: How many different prints/sets exist
+    - representative_id: ID of one card (for image preview)
+
+    Use this for autocomplete where you want unique names,
+    then use /search/versions to get all prints of a card.
+
+    Args:
+        user: Authenticated user from JWT
+        q: Search query for card name
+        limit: Maximum results (1-50)
+        game_id: Filter by game ID
+
+    Returns:
+        Unique names response with items and total
+
+    Raises:
+        400: Invalid request parameters
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.search_unique_names(
+            query=q,
+            limit=limit,
+            game_id=game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/search/versions",
+    tags=["Search"],
+    summary="Get all versions of a card",
+)
+async def get_card_versions(
+    user: AuthCurrentUser,
+    name: str = Query(..., min_length=1, max_length=300, description="Exact card name"),
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict:
+    """Get all versions/prints of a specific card.
+
+    Returns all cards matching the exact name, ordered by release date.
+    Use this after selecting a card name from /search/names
+    to let the user choose which specific print to add.
+
+    Args:
+        user: Authenticated user from JWT
+        name: Exact card name to search
+        game_id: Filter by game ID
+
+    Returns:
+        Card versions response with name, total, and versions list
+
+    Raises:
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.get_card_versions(
+            name=name,
+            game_id=game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
     "/search/health",
     tags=["Search"],
     summary="Search service health check",
