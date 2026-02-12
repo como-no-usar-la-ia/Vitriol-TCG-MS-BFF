@@ -1,0 +1,317 @@
+"""Deck proxy routes for BFF API Gateway.
+
+Proxies requests to the Library Service for deck management.
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Body, Depends, Query, Request
+from pydantic import BaseModel, Field
+
+from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.services.library_client import LibraryServiceClient
+
+router = APIRouter()
+
+
+# ================================================================================
+# Request/Response Schemas
+# ================================================================================
+
+
+class DeckCreateRequest(BaseModel):
+    """Request schema for creating a deck."""
+
+    name: str = Field(..., min_length=1, max_length=200, description="Deck name")
+    game_id: UUID = Field(..., description="Game UUID (MTG, Pokémon, etc.)")
+    format_id: UUID | None = Field(None, description="Format UUID (Standard, Modern, etc.)")
+    description: str | None = Field(None, description="Deck description")
+    location_id: UUID | None = Field(None, description="Location where deck is stored")
+    commander_id: UUID | None = Field(None, description="Commander card ID (for Commander format)")
+
+
+class DeckUpdateRequest(BaseModel):
+    """Request schema for updating a deck."""
+
+    name: str | None = Field(None, min_length=1, max_length=200, description="Deck name")
+    description: str | None = Field(None, description="Deck description")
+    location_id: UUID | None = Field(None, description="Location where deck is stored")
+    format_id: UUID | None = Field(None, description="Format UUID")
+    is_archived: bool | None = Field(None, description="Archive/unarchive deck")
+
+
+# ================================================================================
+# Endpoints
+# ================================================================================
+
+
+@router.post(
+    "/decks",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Create a new deck",
+)
+async def create_deck(
+    request_data: DeckCreateRequest,
+    user: AuthCurrentUser,
+) -> dict:
+    """Create a new deck.
+
+    Args:
+        request_data: Deck creation request
+        user: Authenticated user from JWT
+
+    Returns:
+        Created deck data
+
+    Raises:
+        400: Invalid request parameters
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.create_deck(
+            name=request_data.name,
+            game_id=request_data.game_id,
+            format_id=request_data.format_id,
+            description=request_data.description,
+            location_id=request_data.location_id,
+            commander_id=request_data.commander_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks",
+    response_model=dict,
+    tags=["Decks"],
+    summary="List all decks",
+)
+async def list_decks(
+    user: AuthCurrentUser,
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+    format_id: UUID | None = Query(None, description="Filter by format ID"),
+    include_archived: bool = Query(False, description="Include archived decks"),
+) -> dict:
+    """List all decks for the user.
+
+    Args:
+        user: Authenticated user from JWT
+        game_id: Filter by game
+        format_id: Filter by format
+        include_archived: Include archived decks
+
+    Returns:
+        List of decks with total count
+
+    Raises:
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.list_decks(
+            game_id=game_id,
+            format_id=format_id,
+            include_archived=include_archived,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Get deck by ID",
+)
+async def get_deck(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+) -> dict:
+    """Get a specific deck by ID.
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+
+    Returns:
+        Deck data
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.get_deck(
+            deck_id=deck_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.patch(
+    "/decks/{deck_id}",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Update deck",
+)
+async def update_deck(
+    deck_id: UUID,
+    request_data: DeckUpdateRequest,
+    user: AuthCurrentUser,
+) -> dict:
+    """Update a deck.
+
+    Args:
+        deck_id: Deck UUID
+        request_data: Update request
+        user: Authenticated user from JWT
+
+    Returns:
+        Updated deck data
+
+    Raises:
+        404: Deck not found
+        400: Invalid request parameters
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.update_deck(
+            deck_id=deck_id,
+            name=request_data.name,
+            description=request_data.description,
+            location_id=request_data.location_id,
+            format_id=request_data.format_id,
+            is_archived=request_data.is_archived,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.delete(
+    "/decks/{deck_id}",
+    status_code=204,
+    tags=["Decks"],
+    summary="Delete deck",
+)
+async def delete_deck(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+) -> None:
+    """Delete a deck.
+
+    Note: Cards in the deck will be unassigned (deck_id set to NULL).
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        await client.delete_deck(
+            deck_id=deck_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}/items",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Get deck items",
+)
+async def get_deck_items(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+    page: int = Query(1, ge=1, description="Page number"),
+    limit: int = Query(50, ge=1, le=100, description="Items per page"),
+) -> dict:
+    """Get items in a deck.
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+        page: Page number
+        limit: Items per page
+
+    Returns:
+        Paginated list of items in deck
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.get_deck_items(
+            deck_id=deck_id,
+            page=page,
+            limit=limit,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}/stats",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Get deck statistics",
+)
+async def get_deck_stats(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+) -> dict:
+    """Get statistics for a deck.
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+
+    Returns:
+        Deck statistics (card_count, item_count, etc.)
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.get_deck_stats(
+            deck_id=deck_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+__all__ = ["router"]

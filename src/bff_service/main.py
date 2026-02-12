@@ -21,6 +21,7 @@ from bff_service.api.routes.aggregation import router as aggregation_router
 from bff_service.api.routes.auth import router as auth_router
 from bff_service.api.routes.batch import router as batch_router
 from bff_service.api.routes.catalog import router as catalog_router
+from bff_service.api.routes.deck import router as deck_router
 from bff_service.api.routes.health import router as health_router
 from bff_service.api.routes.ingest import router as ingest_router
 from bff_service.api.routes.library import router as library_router
@@ -198,6 +199,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router, tags=["Health"])
     app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
     app.include_router(catalog_router, prefix="/api/v1", tags=["Catalog"])
+    app.include_router(deck_router, prefix="/api/v1", tags=["Decks"])
     app.include_router(library_router, prefix="/api/v1", tags=["Library"])
     app.include_router(search_router, prefix="/api/v1", tags=["Search"])
     app.include_router(ingest_router, prefix="/api/v1", tags=["Ingest"])

@@ -666,5 +666,278 @@ class LibraryServiceClient(BaseServiceClient):
 
             page += 1
 
+    # ========================================================================
+    # Deck Management
+    # ========================================================================
+
+    async def create_deck(
+        self,
+        name: str,
+        game_id: UUID | str,
+        format_id: UUID | str | None = None,
+        description: str | None = None,
+        location_id: UUID | str | None = None,
+        commander_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Create a new deck.
+
+        Args:
+            name: Deck name
+            game_id: Game UUID (MTG, Pokémon, etc.)
+            format_id: Format UUID (Standard, Modern, etc.)
+            description: Optional description
+            location_id: Location where deck is stored
+            commander_id: Commander card ID (for Commander format)
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Created deck data
+
+        Raises:
+            BadRequestError: Invalid request data
+            ServiceClientError: Other service errors
+        """
+        json_data: dict[str, Any] = {
+            "name": name,
+            "game_id": str(game_id),
+        }
+
+        if format_id:
+            json_data["format_id"] = str(format_id)
+        if description:
+            json_data["description"] = description
+        if location_id:
+            json_data["location_id"] = str(location_id)
+        if commander_id:
+            json_data["commander_id"] = str(commander_id)
+
+        logger.info(
+            "Creating deck",
+            name=name,
+            game_id=game_id,
+        )
+
+        return await self.post(
+            "/decks",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def list_decks(
+        self,
+        game_id: UUID | str | None = None,
+        format_id: UUID | str | None = None,
+        include_archived: bool = False,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """List all decks for the user.
+
+        Args:
+            game_id: Filter by game
+            format_id: Filter by format
+            include_archived: Include archived decks
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            List of decks with total count
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        params: dict[str, Any] = {}
+
+        if game_id:
+            params["game_id"] = str(game_id)
+        if format_id:
+            params["format_id"] = str(format_id)
+        if include_archived:
+            params["include_archived"] = "true"
+
+        logger.info(
+            "Listing decks",
+            game_id=game_id,
+            format_id=format_id,
+        )
+
+        return await self.get(
+            "/decks",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+
+    async def get_deck(
+        self,
+        deck_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get a specific deck by ID.
+
+        Args:
+            deck_id: Deck UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Deck data
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/decks/{deck_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def update_deck(
+        self,
+        deck_id: UUID | str,
+        name: str | None = None,
+        description: str | None = None,
+        location_id: UUID | str | None = None,
+        format_id: UUID | str | None = None,
+        is_archived: bool | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Update a deck.
+
+        Args:
+            deck_id: Deck UUID
+            name: New name
+            description: New description
+            location_id: New location (None to unset)
+            format_id: New format
+            is_archived: Archive/unarchive
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Updated deck data
+
+        Raises:
+            NotFoundError: Deck not found
+            BadRequestError: Invalid request data
+            ServiceClientError: Other service errors
+        """
+        json_data: dict[str, Any] = {}
+
+        if name is not None:
+            json_data["name"] = name
+        if description is not None:
+            json_data["description"] = description
+        if location_id is not None:
+            json_data["location_id"] = str(location_id)
+        if format_id is not None:
+            json_data["format_id"] = str(format_id)
+        if is_archived is not None:
+            json_data["is_archived"] = is_archived
+
+        logger.info(
+            "Updating deck",
+            deck_id=deck_id,
+            updates=list(json_data.keys()),
+        )
+
+        return await self.patch(
+            f"/decks/{deck_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def delete_deck(
+        self,
+        deck_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> None:
+        """Delete a deck.
+
+        Note: Cards in the deck will be unassigned (deck_id set to NULL).
+
+        Args:
+            deck_id: Deck UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        logger.info("Deleting deck", deck_id=deck_id)
+
+        await self.delete(
+            f"/decks/{deck_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def get_deck_items(
+        self,
+        deck_id: UUID | str,
+        page: int = 1,
+        limit: int = 50,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get items in a deck.
+
+        Args:
+            deck_id: Deck UUID
+            page: Page number
+            limit: Items per page
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Paginated list of items in deck
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/decks/{deck_id}/items",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params={"page": page, "limit": min(limit, 100)},
+        )
+
+    async def get_deck_stats(
+        self,
+        deck_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get statistics for a deck.
+
+        Args:
+            deck_id: Deck UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Deck statistics
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        return await self.get(
+            f"/decks/{deck_id}/stats",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
 
 __all__ = ["LibraryServiceClient"]
