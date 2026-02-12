@@ -42,6 +42,9 @@ class LibraryItemResponse(BaseModel):
     is_foil: bool = False
     location_id: str | None = None
     location_name: str | None = None
+    deck_id: str | None = None
+    deck_name: str | None = None
+    deck_location_name: str | None = None
     created_at: str
     updated_at: str
 
@@ -66,6 +69,7 @@ class AddLibraryItemRequest(BaseModel):
     language: str = Field("en", description="Card language")
     is_foil: bool = Field(False, description="Whether card is foil")
     location_id: str | None = Field(None, description="Optional location to place card in")
+    deck_id: str | None = Field(None, description="Optional deck to place card in (mutually exclusive with location_id)")
 
 
 class UpdateLibraryItemRequest(BaseModel):
@@ -76,6 +80,7 @@ class UpdateLibraryItemRequest(BaseModel):
     language: str | None = None
     is_foil: bool | None = None
     location_id: str | None = Field(None, description="New location (None to unlocate)")
+    deck_id: str | None = Field(None, description="New deck (None to remove from deck)")
 
 
 class CreateLocationRequest(BaseModel):
@@ -379,6 +384,7 @@ async def add_library_item(
             language=item_data.language,
             is_foil=item_data.is_foil,
             location_id=item_data.location_id,
+            deck_id=item_data.deck_id,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
@@ -436,6 +442,7 @@ async def update_library_item(
             language=item_data.language,
             is_foil=item_data.is_foil,
             location_id=item_data.location_id,
+            deck_id=item_data.deck_id,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )

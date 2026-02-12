@@ -20,6 +20,9 @@ from bff_service.services.base_client import (
 
 logger = get_logger(__name__)
 
+# Sentinel value to distinguish "not provided" from "explicitly None"
+_UNSET = object()
+
 
 class LibraryServiceClient(BaseServiceClient):
     """HTTP client for Library Service.
@@ -152,6 +155,7 @@ class LibraryServiceClient(BaseServiceClient):
         language: str = "en",
         is_foil: bool = False,
         location_id: UUID | str | None = None,
+        deck_id: UUID | str | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -164,6 +168,7 @@ class LibraryServiceClient(BaseServiceClient):
             language: Card language (default: en)
             is_foil: Whether card is foil
             location_id: Optional location to place card in
+            deck_id: Optional deck to place card in (mutually exclusive with location_id)
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
 
@@ -185,6 +190,9 @@ class LibraryServiceClient(BaseServiceClient):
         if location_id:
             json_data["location_id"] = str(location_id)
 
+        if deck_id:
+            json_data["deck_id"] = str(deck_id)
+
         logger.info(
             "Adding item to library",
             catalog_card_id=catalog_card_id,
@@ -205,7 +213,8 @@ class LibraryServiceClient(BaseServiceClient):
         condition: str | None = None,
         language: str | None = None,
         is_foil: bool | None = None,
-        location_id: UUID | str | None = None,
+        location_id: UUID | str | None | object = _UNSET,
+        deck_id: UUID | str | None | object = _UNSET,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -217,7 +226,8 @@ class LibraryServiceClient(BaseServiceClient):
             condition: New condition
             language: New language
             is_foil: New foil status
-            location_id: New location (None to unlocate)
+            location_id: New location (None to unlocate, omit to not change)
+            deck_id: New deck (None to remove from deck, omit to not change)
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
 
@@ -239,8 +249,12 @@ class LibraryServiceClient(BaseServiceClient):
             json_data["language"] = language
         if is_foil is not None:
             json_data["is_foil"] = is_foil
-        if location_id is not None:
-            json_data["location_id"] = str(location_id)
+        # location_id and deck_id can be explicitly set to null to clear them
+        # Use sentinel to distinguish "not provided" from "explicitly None"
+        if location_id is not _UNSET:
+            json_data["location_id"] = str(location_id) if location_id is not None else None
+        if deck_id is not _UNSET:
+            json_data["deck_id"] = str(deck_id) if deck_id is not None else None
 
         logger.info(
             "Updating library item",
@@ -731,6 +745,7 @@ class LibraryServiceClient(BaseServiceClient):
         self,
         game_id: UUID | str | None = None,
         format_id: UUID | str | None = None,
+        location_id: UUID | str | None = None,
         include_archived: bool = False,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
@@ -740,6 +755,7 @@ class LibraryServiceClient(BaseServiceClient):
         Args:
             game_id: Filter by game
             format_id: Filter by format
+            location_id: Filter by location/container
             include_archived: Include archived decks
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
@@ -756,6 +772,8 @@ class LibraryServiceClient(BaseServiceClient):
             params["game_id"] = str(game_id)
         if format_id:
             params["format_id"] = str(format_id)
+        if location_id:
+            params["location_id"] = str(location_id)
         if include_archived:
             params["include_archived"] = "true"
 
@@ -763,6 +781,7 @@ class LibraryServiceClient(BaseServiceClient):
             "Listing decks",
             game_id=game_id,
             format_id=format_id,
+            location_id=location_id,
         )
 
         return await self.get(

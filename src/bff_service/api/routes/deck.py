@@ -96,6 +96,7 @@ async def list_decks(
     user: AuthCurrentUser,
     game_id: UUID | None = Query(None, description="Filter by game ID"),
     format_id: UUID | None = Query(None, description="Filter by format ID"),
+    location_id: UUID | None = Query(None, description="Filter by location/container ID"),
     include_archived: bool = Query(False, description="Include archived decks"),
 ) -> dict:
     """List all decks for the user.
@@ -104,6 +105,7 @@ async def list_decks(
         user: Authenticated user from JWT
         game_id: Filter by game
         format_id: Filter by format
+        location_id: Filter by location/container
         include_archived: Include archived decks
 
     Returns:
@@ -118,6 +120,7 @@ async def list_decks(
         return await client.list_decks(
             game_id=game_id,
             format_id=format_id,
+            location_id=location_id,
             include_archived=include_archived,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
