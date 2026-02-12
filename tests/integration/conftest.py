@@ -213,13 +213,14 @@ async def integration_db_engine():
     yield test_engine
 
 
-@pytest_asyncio.fixture(scope="function")
+@pytest_asyncio.fixture(scope="session")
 async def integration_db_session(
     integration_db_engine,
 ) -> AsyncGenerator[AsyncSession, None]:
     """Create database session for integration tests.
 
     Uses real test database (not mocked) to resolve tenant UUID.
+    Session scope to allow resolve_tenant_id to use it.
     """
     async_session = async_sessionmaker(
         integration_db_engine,
@@ -249,7 +250,7 @@ async def resolve_tenant_id(
         text("SELECT id FROM tenant WHERE code = :tenant_code"),
         {"tenant_code": TEST_TENANT_CODE}
     )
-    tenant_row = result.first_one()
+    tenant_row = result.first()
 
     if not tenant_row:
         pytest.skip(f"Tenant '{TEST_TENANT_CODE}' not found in database")
@@ -270,6 +271,7 @@ async def resolve_tenant_id(
 @pytest_asyncio.fixture(scope="function")
 async def catalog_client(
     verify_catalog_service,
+    resolve_tenant_id,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Catalog Service.
 
@@ -282,8 +284,9 @@ async def catalog_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         # Add default headers for tenant/user context
+        # Use resolved UUID tenant ID, not code string
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_CODE,
+            "X-Tenant-ID": TEST_TENANT_ID,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -292,6 +295,7 @@ async def catalog_client(
 @pytest_asyncio.fixture(scope="function")
 async def library_client(
     verify_library_service,
+    resolve_tenant_id,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Library Service.
 
@@ -304,7 +308,7 @@ async def library_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_CODE,
+            "X-Tenant-ID": TEST_TENANT_ID,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -313,6 +317,7 @@ async def library_client(
 @pytest_asyncio.fixture(scope="function")
 async def search_client(
     verify_search_service,
+    resolve_tenant_id,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Search Service.
 
@@ -324,7 +329,7 @@ async def search_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_CODE,
+            "X-Tenant-ID": TEST_TENANT_ID,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -333,6 +338,7 @@ async def search_client(
 @pytest_asyncio.fixture(scope="function")
 async def ingest_client(
     verify_ingest_service,
+    resolve_tenant_id,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Ingest Service.
 
@@ -344,7 +350,7 @@ async def ingest_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_CODE,
+            "X-Tenant-ID": TEST_TENANT_ID,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
