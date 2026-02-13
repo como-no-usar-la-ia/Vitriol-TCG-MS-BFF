@@ -35,6 +35,7 @@ class LibraryItemResponse(BaseModel):
     id: str
     catalog_card_id: str
     card_name: str
+    image_uri: str | None = None
     quantity: int
     condition: str | None = None
     condition_enum: str | None = None  # String value of condition enum from DB
