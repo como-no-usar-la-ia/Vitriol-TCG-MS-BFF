@@ -113,6 +113,10 @@ class Settings(BaseServiceSettings):
         default_factory=lambda: os.environ.get("BFF_INGEST_SERVICE_URL", "http://localhost:8003"),
         description="Ingest service base URL",
     )
+    ocr_service_url: str = Field(
+        default_factory=lambda: os.environ.get("BFF_OCR_SERVICE_URL", "http://localhost:8005"),
+        description="OCR service base URL",
+    )
 
     # Timeout for service calls - reads from BFF_SERVICE_TIMEOUT_SECONDS env var
     service_timeout_seconds: float = Field(

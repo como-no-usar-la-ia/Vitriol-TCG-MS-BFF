@@ -26,6 +26,7 @@ from bff_service.api.routes.game import router as game_router
 from bff_service.api.routes.health import router as health_router
 from bff_service.api.routes.ingest import router as ingest_router
 from bff_service.api.routes.library import router as library_router
+from bff_service.api.routes.ocr import router as ocr_router
 from bff_service.api.routes.search import router as search_router
 from bff_service.api.websocket.routes import router as websocket_router
 from bff_service.config import get_settings
@@ -185,6 +186,7 @@ def create_app() -> FastAPI:
             "/catalog/health",
             "/library/health",
             "/search/health",
+            "/ocr/health",
             "/ingest/health",
         ],
     )
@@ -204,6 +206,7 @@ def create_app() -> FastAPI:
     app.include_router(game_router, prefix="/api/v1", tags=["Games"])
     app.include_router(library_router, prefix="/api/v1", tags=["Library"])
     app.include_router(search_router, prefix="/api/v1", tags=["Search"])
+    app.include_router(ocr_router, prefix="/api/v1", tags=["OCR"])
     app.include_router(ingest_router, prefix="/api/v1", tags=["Ingest"])
     app.include_router(aggregation_router, prefix="/api/v1", tags=["Aggregation"])
     app.include_router(batch_router, prefix="/api/v1", tags=["Batch"])

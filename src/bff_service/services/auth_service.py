@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from bff_service.config import get_settings
-from bff_service.db.models import AuthAuditLog, AuthRefreshToken, AuthUser
+from bff_service.db.models import AuthAuditLog, AuthRefreshToken, AuthUser, Tenant
 from bff_service.security.jwt import JWTService, TokenPair, TokenPayload
 from bff_service.security.password import PasswordService
 
@@ -153,12 +153,27 @@ class AuthService:
         # Hash the password
         password_hash = self._password.hash(password)
 
-        # Create user
+        # Generate tenant_id upfront
+        tenant_id = uuid4()
+
+        # Ensure tenant exists (auto-provision)
+        tenant_code = f"auto-{str(tenant_id)[:8]}"
+        tenant = Tenant(
+            id=tenant_id,
+            code=tenant_code,
+            name=f"Tenant for {email}",
+            is_active=True,
+            settings={},
+        )
+        self._session.add(tenant)
+
+        # Create user with the same tenant_id
         user = AuthUser(
             email=email,
             password_hash=password_hash,
             full_name=full_name,
             role=role,
+            tenant_id=tenant_id,
         )
 
         try:

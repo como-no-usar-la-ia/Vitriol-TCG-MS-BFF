@@ -2,6 +2,12 @@
 
 Backend For Frontend (BFF) API Gateway for the Multi-TCG Card Collection Management System.
 
+## Status
+
+**Last Updated:** 2026-02-13
+**Tests:** 685/685 passing (100%)
+**Version:** 0.4.0
+
 ## Overview
 
 The BFF API Gateway provides a single entry point for all client applications, handling:
@@ -253,7 +259,7 @@ curl -N "http://localhost:8000/api/v1/library/items/stream?format=ndjson&search=
 ### Run Tests
 
 ```bash
-# Run all tests (630 tests, 629 passing)
+# Run all tests (685 tests)
 pytest tests/ -v
 
 # Run with coverage
@@ -277,6 +283,10 @@ pytest tests/test_aggregation.py -v
 | Catalog Proxy | 4 | ✅ Endpoints with auth |
 | Library Client | 47 | ✅ Items, locations, stats, streaming |
 | Library Proxy | 10 | ✅ Endpoints with auth |
+| Search Client | 15 | ✅ Search, names, versions |
+| Search Proxy | 8 | ✅ Endpoints with auth |
+| OCR Client | 8 | ✅ Image extraction, errors |
+| OCR Proxy | 7 | ✅ JWT auth, file upload |
 | Rate Limiting | 34 | ✅ Sliding window, limits, cleanup |
 | Caching | 18 | ✅ Redis, in-memory, TTL |
 | Aggregation | 10 | ✅ Dashboard, search, analyze |
@@ -288,7 +298,7 @@ pytest tests/test_aggregation.py -v
 | Session/DB | 15 | ✅ Models, session management |
 | CLI | 4 | ✅ Health, serve, consumer commands |
 | Integration | 88+ | ⏭️ Skipped (requieren servicios) |
-| **TOTAL** | **718** | ✅ **629/630 passed** |
+| **TOTAL** | **685** | ✅ **685/685 passed** |
 
 ## API Endpoints
 
@@ -350,6 +360,48 @@ pytest tests/test_aggregation.py -v
 | GET | `/api/v1/search` | Search with inventory |
 | POST | `/api/v1/collection/analyze` | Analyze card list |
 
+### Search (Enhanced)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/search/names` | Get unique card names with version count |
+| GET | `/api/v1/search/versions` | Get all versions of a card by name |
+
+### Decks (Library)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/library/decks` | List user's decks |
+| POST | `/api/v1/library/decks` | Create a new deck |
+| GET | `/api/v1/library/decks/{id}` | Get deck details |
+| PUT | `/api/v1/library/decks/{id}` | Update deck |
+| DELETE | `/api/v1/library/decks/{id}` | Delete deck |
+| GET | `/api/v1/library/decks/{id}/items` | List items in deck |
+| POST | `/api/v1/library/decks/{id}/items` | Add item to deck |
+
+### OCR (Proxy)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/v1/ocr/extract` | Extract text from card image |
+
+**OCR Request:**
+```json
+{
+  "image": "data:image/jpeg;base64,...",
+  "region": "top"
+}
+```
+
+**OCR Response:**
+```json
+{
+  "text": "Lightning Bolt",
+  "confidence": 0.95,
+  "candidates": [...]
+}
+```
+
 ### Batch
 
 | Method | Endpoint | Description |
@@ -402,6 +454,8 @@ bff/
 │   │   │   ├── auth.py      # Authentication endpoints ✅
 │   │   │   ├── catalog.py   # Catalog proxy routes ✅
 │   │   │   ├── library.py   # Library proxy routes ✅
+│   │   │   ├── search.py    # Search proxy routes ✅
+│   │   │   ├── ocr.py       # OCR proxy routes ✅
 │   │   │   ├── aggregation.py # Aggregation endpoints ✅
 │   │   │   └── batch.py     # Batch request endpoints ✅
 │   │   ├── middleware/      # Middleware
@@ -429,6 +483,8 @@ bff/
 │   │   ├── base_client.py   # Base HTTP client ✅
 │   │   ├── catalog_client.py # Catalog service client ✅
 │   │   ├── library_client.py # Library service client ✅
+│   │   ├── search_client.py # Search service client ✅
+│   │   ├── ocr_client.py    # OCR service client ✅
 │   │   ├── aggregation.py  # Aggregation service ✅
 │   │   └── batch_service.py # Batch execution service ✅
 │   ├── config.py            # Configuration ✅
@@ -458,19 +514,17 @@ bff/
 │   └── test_db_session.py   # DB session tests ✅
 ├── docs/                    # Documentation
 │   ├── 02_AUTHENTICATION.md # Auth guide ✅
-│   ├── 03_PHASE_4_PROXY_ROUTES.md # Proxy routes docs ✅
 │   ├── 04_RATE_LIMITING.md  # Rate limiting guide ✅
 │   ├── 05_CACHING.md        # Caching guide ✅
 │   ├── 06_AGGREGATION.md    # Aggregation guide ✅
-│   ├── 08_WEBSOCKET.md      # WebSocket guide ✅ (Issue 403 RESUELTO)
-│   ├── 10_WEBSOCKET_403_ISSUE.md # Issue 403 documentation ✅ (RESUELTO)
-│   ├── 11_PLAN_CORRECCION.md # Correction plan ✅ (COMPLETADO)
+│   ├── 08_WEBSOCKET.md      # WebSocket guide ✅
 │   └── examples/            # WebSocket client examples ✅
 │       ├── README.md        # Example documentation
 │       ├── websocket_client.py # Python client with reconnection
 │       └── websocket_client.js # Node.js client with reconnection
 ├── pyproject.toml           # Project config ✅
 ├── .env.example             # Environment template ✅
+├── CHANGELOG.md             # Changelog ✅
 └── README.md                # This file ✅
 ```
 
@@ -486,6 +540,8 @@ bff/
 - ✅ **Phase 8**: WebSocket Support - Real-time updates
 - ✅ **Phase 9**: Request Batching - Execute multiple operations in single request
 - ✅ **Phase 10**: Streaming Responses - NDJSON/SSE for large datasets
+- ✅ **Phase 11**: OCR Proxy - Card image text extraction
+- ✅ **Phase 12**: Enhanced Search - Unique names, version selector
 
 ## Dependencies
 
