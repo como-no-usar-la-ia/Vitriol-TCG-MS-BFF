@@ -481,6 +481,51 @@ async def get_card_versions(
 
 
 @router.get(
+    "/search/by-set",
+    tags=["Search"],
+    summary="Find card by set code and collector number",
+)
+async def find_by_set_and_number(
+    user: AuthCurrentUser,
+    set_code: str = Query(..., min_length=1, max_length=20, description="Set code (e.g., 'ONE', 'BRO')"),
+    collector_number: str = Query(..., min_length=1, max_length=10, description="Collector number (e.g., '123')"),
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict | None:
+    """Find a specific card by set code and collector number.
+
+    This is the most precise way to identify a card, as the combination
+    of set_code + collector_number is unique.
+
+    Use this for OCR-based matching where you have the set info from
+    the bottom of the card.
+
+    Args:
+        user: Authenticated user from JWT
+        set_code: Set code (e.g., "ONE", "BRO", "LAI-001")
+        collector_number: Collector number (e.g., "123", "001")
+        game_id: Filter by game ID
+
+    Returns:
+        Catalog item data or None if not found
+
+    Raises:
+        500: Search service error
+    """
+    client = SearchServiceClient()
+
+    try:
+        return await client.find_by_set_and_number(
+            set_code=set_code,
+            collector_number=collector_number,
+            game_id=game_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
     "/search/health",
     tags=["Search"],
     summary="Search service health check",

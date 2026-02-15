@@ -406,5 +406,59 @@ class SearchServiceClient(BaseServiceClient):
             params=params,
         )
 
+    async def find_by_set_and_number(
+        self,
+        set_code: str,
+        collector_number: str,
+        *,
+        game_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any] | None:
+        """Find a specific card by set code and collector number.
+
+        This is the most precise way to identify a card, as the combination
+        of set_code + collector_number is unique.
+
+        Use this for OCR-based matching where you have the set info from
+        the bottom of the card.
+
+        Args:
+            set_code: Set code (e.g., "ONE", "BRO", "LAI-001")
+            collector_number: Collector number (e.g., "123", "001")
+            game_id: Filter by game ID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Catalog item data or None if not found
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        params: dict[str, Any] = {
+            "set_code": set_code,
+            "collector_number": collector_number,
+        }
+
+        if game_id:
+            params["game_id"] = str(game_id)
+
+        logger.info(
+            "Finding card by set and number",
+            set_code=set_code,
+            collector_number=collector_number,
+        )
+
+        try:
+            return await self.get(
+                "/search/by-set",
+                tenant_id=tenant_id,
+                user_id=user_id,
+                params=params,
+            )
+        except ServiceNotFoundError:
+            return None
+
 
 __all__ = ["SearchServiceClient"]

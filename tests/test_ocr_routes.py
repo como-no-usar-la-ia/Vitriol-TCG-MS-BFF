@@ -203,6 +203,189 @@ class TestOCRExtractEndpoint:
 
 
 # ================================================================================
+# Set Code Validation Tests
+# ================================================================================
+
+
+class TestSetCodeValidation:
+    """Tests for set_code_candidates validation against catalog."""
+
+    @pytest.mark.asyncio
+    async def test_extract_validates_set_code_against_catalog(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Test that set_code_candidates are validated against known sets."""
+        mock_ocr_response = {
+            "text": "Path to Exile",
+            "confidence": 0.92,
+            "processing_time_ms": 1500.0,
+            "candidates": [{"text": "Path to Exile", "confidence": 0.92, "bbox": None}],
+            "region_used": "auto",
+            "image_dimensions": [756, 1058],
+            "set_info": {
+                "set_code": "SS2",
+                "collector_number": "4",
+                "set_code_candidates": ["SS2", "EN", "DAARKEN"],
+                "raw_text": "SS2ENDAARKEN",
+            },
+        }
+
+        mock_sets_response = {
+            "sets": [
+                {"set_id": "SS2", "card_count": 8},
+                {"set_id": "ONE", "card_count": 400},
+                {"set_id": "DMU", "card_count": 350},
+            ]
+        }
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            set_info = data["set_info"]
+            # SS2 is valid, EN and DAARKEN are not
+            assert set_info["set_code"] == "SS2"
+            assert set_info["set_code_candidates"] == ["SS2"]
+
+    @pytest.mark.asyncio
+    async def test_extract_no_valid_set_code(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Test that set_code becomes None when no candidates match catalog."""
+        mock_ocr_response = {
+            "text": "Some Card",
+            "confidence": 0.90,
+            "processing_time_ms": 1000.0,
+            "candidates": [],
+            "region_used": "auto",
+            "set_info": {
+                "set_code": "XYZ",
+                "collector_number": "42",
+                "set_code_candidates": ["XYZ", "ABC"],
+                "raw_text": "XYZ 42",
+            },
+        }
+
+        mock_sets_response = {
+            "sets": [{"set_id": "ONE", "card_count": 400}]
+        }
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["set_info"]["set_code"] is None
+            assert data["set_info"]["set_code_candidates"] == []
+
+    @pytest.mark.asyncio
+    async def test_extract_search_service_failure_graceful(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Test graceful fallback when Search Service is unavailable."""
+        mock_ocr_response = {
+            "text": "Card Name",
+            "confidence": 0.90,
+            "processing_time_ms": 1000.0,
+            "candidates": [],
+            "region_used": "auto",
+            "set_info": {
+                "set_code": "ONE",
+                "collector_number": "42",
+                "set_code_candidates": ["ONE"],
+                "raw_text": "ONE 42",
+            },
+        }
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.get_sets = AsyncMock(side_effect=Exception("Connection refused"))
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+            # Should still return 200 with original set_info (not validated)
+            assert response.status_code == 200
+            data = response.json()
+            assert data["set_info"]["set_code"] == "ONE"
+
+    @pytest.mark.asyncio
+    async def test_extract_no_set_info_skips_validation(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Test that responses without set_info skip validation."""
+        mock_ocr_response = {
+            "text": "Lightning Bolt",
+            "confidence": 0.95,
+            "processing_time_ms": 800.0,
+            "candidates": [],
+            "region_used": "top",
+        }
+
+        with patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR:
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "top"},
+            )
+
+            assert response.status_code == 200
+
+
+# ================================================================================
 # GET /ocr/health Endpoint Tests
 # ================================================================================
 
