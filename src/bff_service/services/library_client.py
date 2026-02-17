@@ -959,4 +959,31 @@ class LibraryServiceClient(BaseServiceClient):
         )
 
 
+    async def get_items_by_canonical_names(
+        self,
+        canonical_names: list[str],
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get user's library items filtered by a list of canonical names.
+
+        Used by semantic search to find which cards from vector search
+        results the user actually owns.
+
+        Args:
+            canonical_names: List of canonical card names to filter by
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Dict with 'items' list containing library items with card details
+        """
+        return await self.post(
+            "/library/items/by-canonical-names",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data={"canonical_names": canonical_names},
+        )
+
+
 __all__ = ["LibraryServiceClient"]
