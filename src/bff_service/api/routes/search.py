@@ -550,6 +550,74 @@ async def search_health() -> dict:
 
 
 @router.get(
+    "/search/semantic",
+    tags=["Search"],
+    summary="Semantic search on full card catalog",
+)
+async def search_semantic_global(
+    user: AuthCurrentUser,
+    q: str = Query(..., min_length=1, max_length=500, description="Natural language query"),
+    limit: int = Query(20, ge=1, le=100, description="Maximum results"),
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+) -> dict:
+    """Semantic search on the full card catalog using vector embeddings.
+
+    Args:
+        user: Authenticated user from JWT
+        q: Natural language query (e.g. "red creatures with haste")
+        limit: Maximum number of results (default: 20)
+        game_id: Optional game filter
+
+    Returns:
+        Dict with query, results (catalog cards with similarity), total, metadata
+    """
+    from fastapi import HTTPException, status
+
+    vector_client = VectorServiceClient()
+
+    try:
+        try:
+            vector_response = await vector_client.semantic_search(
+                query=q,
+                limit=limit,
+                game_id=game_id,
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Vector service unavailable: {str(e)}",
+            )
+
+        vector_items = vector_response.get("items", [])
+
+        results = [
+            {
+                "id": item.get("id"),
+                "canonical_name": item.get("canonical_name"),
+                "set_code": item.get("set_code"),
+                "collector_number": item.get("collector_number"),
+                "rarity": item.get("rarity"),
+                "type_line": item.get("type_line"),
+                "mana_cost": item.get("mana_cost"),
+                "image_uri": item.get("image_uri"),
+                "similarity": item.get("similarity"),
+            }
+            for item in vector_items
+        ]
+
+        return {
+            "query": q,
+            "results": results,
+            "total": len(results),
+            "metadata": {
+                "search_type": "semantic_global",
+            },
+        }
+    finally:
+        await vector_client.close()
+
+
+@router.get(
     "/search/my-collection",
     tags=["Search"],
     summary="Semantic search within user's own collection",
@@ -581,11 +649,26 @@ async def search_my_collection(
     library_client = LibraryServiceClient()
 
     try:
-        # 1. Semantic search - over-fetch to account for ownership filtering
+        # 1. Get the user's catalog_item_ids first
+        catalog_item_ids = await library_client.get_collection_catalog_ids(
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+
+        if not catalog_item_ids:
+            return {
+                "query": q,
+                "results": [],
+                "total": 0,
+                "metadata": {"search_type": "semantic_collection"},
+            }
+
+        # 2. Semantic search ONLY within the user's catalog items
         try:
-            vector_response = await vector_client.semantic_search(
+            vector_response = await vector_client.semantic_search_in_collection(
                 query=q,
-                limit=limit * 3,
+                catalog_item_ids=catalog_item_ids,
+                limit=limit,
                 game_id=game_id,
             )
         except Exception as e:
@@ -604,9 +687,11 @@ async def search_my_collection(
                 "metadata": {"search_type": "semantic_collection"},
             }
 
-        canonical_names = [item["canonical_name"] for item in vector_items]
+        canonical_names = list(dict.fromkeys(
+            item["canonical_name"] for item in vector_items
+        ))
 
-        # 2. Get user's library items for these canonical names (single query)
+        # 3. Get user's library items for these canonical names (printings + metadata)
         library_response = await library_client.get_items_by_canonical_names(
             canonical_names=canonical_names,
             tenant_id=user.tenant_id,
@@ -615,7 +700,7 @@ async def search_my_collection(
 
         user_items = library_response.get("items", [])
 
-        # 3. Group user items by canonical_name
+        # 4. Group user items by canonical_name
         user_cards_map: dict[str, list[dict]] = {}
         for item in user_items:
             canonical = item["canonical_name"]
@@ -623,9 +708,7 @@ async def search_my_collection(
                 user_cards_map[canonical] = []
             user_cards_map[canonical].append(item)
 
-        # 4. Combine vector results with user's printings (preserve similarity order)
-        # Use best (first/highest) similarity per canonical_name since multiple
-        # reprints of the same card may be indexed separately.
+        # 5. Combine vector results with user's printings (preserve similarity order)
         results = []
         seen_canonicals: set[str] = set()
         for vector_item in vector_items:
@@ -633,42 +716,41 @@ async def search_my_collection(
 
             if canonical in seen_canonicals:
                 continue
+            seen_canonicals.add(canonical)
 
-            if canonical in user_cards_map:
-                seen_canonicals.add(canonical)
-                user_printings = user_cards_map[canonical]
+            user_printings = user_cards_map.get(canonical, [])
 
-                results.append({
-                    "canonical_name": canonical,
-                    "similarity": vector_item.get("similarity"),
-                    "type_line": vector_item.get("type_line"),
-                    "mana_cost": vector_item.get("mana_cost"),
-                    "colors": vector_item.get("colors", []),
-                    "oracle_text": vector_item.get("oracle_text"),
-                    "printings": [
-                        {
-                            "id": p["id"],
-                            "set_code": p["set_code"],
-                            "set_name": p["set_name"],
-                            "collector_number": p["collector_number"],
-                            "rarity": p["rarity"],
-                            "quantity": p["quantity"],
-                            "condition": p["condition"],
-                            "is_foil": p["is_foil"],
-                            "location_id": p.get("location_id"),
-                            "location_name": p.get("location_name"),
-                            "deck_id": p.get("deck_id"),
-                            "deck_name": p.get("deck_name"),
-                            "image_uri": p.get("image_uri"),
-                        }
-                        for p in user_printings
-                    ],
-                    "total_quantity": sum(p["quantity"] for p in user_printings),
-                    "total_printings": len(user_printings),
-                })
+            results.append({
+                "canonical_name": canonical,
+                "similarity": vector_item.get("similarity"),
+                "type_line": vector_item.get("type_line"),
+                "mana_cost": vector_item.get("mana_cost"),
+                "colors": vector_item.get("colors", []),
+                "oracle_text": vector_item.get("oracle_text"),
+                "printings": [
+                    {
+                        "id": p["id"],
+                        "set_code": p["set_code"],
+                        "set_name": p["set_name"],
+                        "collector_number": p["collector_number"],
+                        "rarity": p["rarity"],
+                        "quantity": p["quantity"],
+                        "condition": p["condition"],
+                        "is_foil": p["is_foil"],
+                        "location_id": p.get("location_id"),
+                        "location_name": p.get("location_name"),
+                        "deck_id": p.get("deck_id"),
+                        "deck_name": p.get("deck_name"),
+                        "image_uri": p.get("image_uri"),
+                    }
+                    for p in user_printings
+                ],
+                "total_quantity": sum(p["quantity"] for p in user_printings),
+                "total_printings": len(user_printings),
+            })
 
-                if len(results) >= limit:
-                    break
+            if len(results) >= limit:
+                break
 
         return {
             "query": q,

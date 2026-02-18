@@ -959,6 +959,23 @@ class LibraryServiceClient(BaseServiceClient):
         )
 
 
+    async def get_collection_catalog_ids(
+        self,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> list[str]:
+        """Get distinct catalog_item_ids from the user's library.
+
+        Returns:
+            List of UUID strings for catalog items the user owns.
+        """
+        result = await self.get(
+            "/library/items/catalog-ids",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        return result.get("catalog_item_ids", [])
+
     async def get_items_by_canonical_names(
         self,
         canonical_names: list[str],

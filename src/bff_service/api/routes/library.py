@@ -311,6 +311,36 @@ async def stream_library_items(
 
 
 # ================================================================================
+# Library Catalog IDs Endpoint
+# NOTE: Must be defined before /library/items/{item_id} to avoid path capture.
+# ================================================================================
+
+
+@router.get(
+    "/library/items/catalog-ids",
+    tags=["Library"],
+    summary="Get distinct catalog item IDs in user's collection",
+)
+async def get_collection_catalog_ids(
+    user: AuthCurrentUser,
+) -> dict:
+    """Get distinct catalog_item_ids from the user's library.
+
+    Lightweight endpoint used by semantic search to know which
+    catalog items the user owns before querying the vector index.
+    """
+    client = LibraryServiceClient()
+    try:
+        catalog_ids = await client.get_collection_catalog_ids(
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+        return {"catalog_item_ids": catalog_ids}
+    finally:
+        await client.close()
+
+
+# ================================================================================
 # Library Item Detail Endpoints
 # ================================================================================
 

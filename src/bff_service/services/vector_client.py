@@ -57,3 +57,34 @@ class VectorServiceClient(BaseServiceClient):
             "/vector/search",
             json_data=json_data,
         )
+
+    async def semantic_search_in_collection(
+        self,
+        query: str,
+        catalog_item_ids: list[str],
+        limit: int = 20,
+        game_id: UUID | None = None,
+    ) -> dict[str, Any]:
+        """Semantic search restricted to a set of catalog item IDs.
+
+        Args:
+            query: Natural language search query
+            catalog_item_ids: List of catalog item UUID strings to search within
+            limit: Maximum number of results
+            game_id: Optional game UUID to filter results
+
+        Returns:
+            Dict with 'items' list (canonical_name, similarity, etc.)
+        """
+        json_data: dict[str, Any] = {
+            "query": query,
+            "catalog_item_ids": catalog_item_ids,
+            "limit": limit,
+        }
+        if game_id is not None:
+            json_data["game_id"] = str(game_id)
+
+        return await self.post(
+            "/vector/search-collection",
+            json_data=json_data,
+        )
