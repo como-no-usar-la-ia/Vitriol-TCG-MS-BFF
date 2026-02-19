@@ -99,6 +99,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as e:
             logger.warning("Failed to initialize IP blocking service", error=str(e))
 
+    # Initialize continuous profiling (Pyroscope) - skip in testing
+    if not is_testing:
+        pyroscope_url = os.getenv("PYROSCOPE_SERVER", "http://pyroscope:4040")
+        try:
+            import pyroscope
+            pyroscope.configure(
+                application_name="bff-service",
+                server_address=pyroscope_url,
+                sample_rate=100,  # 100 samples per second
+                oncpu=True,  # Only CPU time
+                enable_logging=False,  # Disable pyroscope internal logging
+            )
+            logger.info("Pyroscope continuous profiling initialized", server=pyroscope_url)
+        except Exception as e:
+            logger.warning("Failed to initialize Pyroscope profiling", error=str(e))
+
     # Database initialization
     if not is_testing:
         try:

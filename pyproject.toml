@@ -62,6 +62,9 @@ dependencies = [
     "opentelemetry-instrumentation-httpx>=0.43b0",
     "opentelemetry-exporter-otlp>=1.22.0",
 
+    # Observability - Pyroscope (Continuous Profiling)
+    "pyroscope-io>=0.8.8",
+
     # Redis (for future phases - rate limiting, cache)
     "redis>=5.0.1",
 ]
