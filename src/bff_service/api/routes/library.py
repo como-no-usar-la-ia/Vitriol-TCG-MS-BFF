@@ -38,7 +38,6 @@ class LibraryItemResponse(BaseModel):
     image_uri: str | None = None
     quantity: int
     condition: str | None = None
-    condition_enum: str | None = None  # String value of condition enum from DB
     language: str | None = None
     is_foil: bool = False
     location_id: str | None = None
