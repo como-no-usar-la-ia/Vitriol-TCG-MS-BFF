@@ -7,8 +7,10 @@ Note: These tests require:
 - All services running (Catalog, Library, Ingest, Search, BFF)
 - NATS server running with configured streams
 - PostgreSQL database running with schema
+- All workers running (catalog consumer, library consumer, outbox relays)
 """
 
+import os
 from uuid import UUID, uuid4
 import asyncio
 import json
@@ -16,6 +18,14 @@ import json
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, TimeoutException
+
+
+# Skip all E2E tests unless explicitly enabled
+# Set E2E_TESTS_ENABLED=1 to run these tests
+pytestmark = pytest.mark.skipif(
+    os.environ.get("E2E_TESTS_ENABLED", "0") != "1",
+    reason="E2E tests require full infrastructure with workers. Set E2E_TESTS_ENABLED=1 to run."
+)
 
 
 # ================================================================================

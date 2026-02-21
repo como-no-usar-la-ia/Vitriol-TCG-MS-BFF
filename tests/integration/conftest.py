@@ -42,6 +42,8 @@ pytestmark = pytest.mark.integration
 # ================================================================================
 
 # Test database URL (can be overridden with env var)
+# BFF integration tests use mtcg (same as running services) because they test
+# real communication with catalog, library, search services
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
@@ -76,7 +78,7 @@ LIBRARY_SERVICE_URL = os.getenv(
 )
 SEARCH_SERVICE_URL = os.getenv(
     "SEARCH_SERVICE_URL",
-    f"{NGINX_URL}/search" if USE_NGINX else "http://localhost:8005"
+    f"{NGINX_URL}/search" if USE_NGINX else "http://localhost:8004"
 )
 INGEST_SERVICE_URL = os.getenv(
     "INGEST_SERVICE_URL",
@@ -241,10 +243,11 @@ async def resolve_tenant_id(
     """Resolve the actual UUID for the 'default' tenant code.
 
     Services require UUID format for X-Tenant-ID header, not the code string.
-    This fixture queries the database to get the actual UUID.
+    This fixture queries the database to get the actual UUID, creating the tenant
+    if it doesn't exist.
 
     Note: integration_db_session is an AsyncSession from BFF's conftest,
-    which connects to the test database (same as production database).
+    which connects to the test database (mtcg_test).
     """
     result = await integration_db_session.execute(
         text("SELECT id FROM tenant WHERE code = :tenant_code"),
@@ -253,9 +256,20 @@ async def resolve_tenant_id(
     tenant_row = result.first()
 
     if not tenant_row:
-        pytest.skip(f"Tenant '{TEST_TENANT_CODE}' not found in database")
-
-    tenant_id = str(tenant_row[0])
+        # Create the tenant if it doesn't exist
+        import uuid
+        tenant_id = str(uuid.uuid4())
+        await integration_db_session.execute(
+            text("""
+                INSERT INTO tenant (id, code, name, is_active, settings, created_at, updated_at)
+                VALUES (:id, :code, :name, true, '{}'::jsonb, NOW(), NOW())
+                ON CONFLICT (code) DO NOTHING
+            """),
+            {"id": tenant_id, "code": TEST_TENANT_CODE, "name": "Default Test Tenant"}
+        )
+        await integration_db_session.commit()
+    else:
+        tenant_id = str(tenant_row[0])
 
     # Store globally for other fixtures to use
     global TEST_TENANT_ID
@@ -614,8 +628,9 @@ async def verify_bff_service() -> AsyncGenerator[bool, None]:
     """
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            # Use BFF_BASE_URL which already has correct path
-            response = await client.get(f"{BFF_BASE_URL}/health")
+            # Health endpoint is at /health (not /api/v1/health)
+            # Use BFF_SERVICE_URL which points to the base service URL
+            response = await client.get(f"{BFF_SERVICE_URL}/health")
             is_healthy = response.status_code == 200
             if not is_healthy:
                 pytest.skip("BFF Service is not healthy")

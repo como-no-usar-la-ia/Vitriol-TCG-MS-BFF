@@ -216,8 +216,8 @@ class TestLibraryServiceClient:
             await library_client.update_item("item-1", location_id=None)
 
             call_kwargs = mock_request.call_args.kwargs
-            # When location_id is None, it's not included in the JSON data
-            assert "location_id" not in call_kwargs["json_data"]
+            # When location_id is explicitly None, it's included as null to clear the location
+            assert call_kwargs["json_data"]["location_id"] is None
 
     # ========================================================================
     # Delete Item

@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 
 # Set testing flag before imports to control database initialization
@@ -29,23 +29,25 @@ from bff_service.db.models import Base, AuthAuditLog, AuthRefreshToken, AuthUser
 
 @pytest_asyncio.fixture(scope="session")
 async def setup_test_database():
-    """Set up test database tables once per session."""
+    """Set up test database tables once per session.
+
+    Note: Schema is managed by Alembic migrations, not by tests.
+    We only verify tables exist and clean up data between tests.
+    """
     engine = create_async_engine(
         TEST_DATABASE_URL,
         echo=False,
         pool_pre_ping=True,
     )
 
-    # Create all tables
+    # Schema is managed by Alembic - just verify connection works
     async with engine.begin() as conn:
-        await conn.run_sync(lambda conn: Base.metadata.create_all(conn, checkfirst=True))
+        # Verify auth_user table exists (managed by Alembic)
+        await conn.execute(text("SELECT 1 FROM auth_user LIMIT 1"))
 
     yield
 
-    # Drop all tables after all tests
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda conn: Base.metadata.drop_all(conn))
-
+    # Don't drop tables - schema is managed by Alembic
     await engine.dispose()
 
 
