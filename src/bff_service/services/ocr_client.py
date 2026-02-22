@@ -36,6 +36,7 @@ class OCRServiceClient(BaseServiceClient):
         image: str,
         *,
         region: str = "top",
+        game: str | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -44,6 +45,7 @@ class OCRServiceClient(BaseServiceClient):
         Args:
             image: Base64-encoded image data URL (data:image/jpeg;base64,...)
             region: Region to focus on ("top", "full", "auto")
+            game: Game identifier ("mtg", "lairen", etc.) for game-specific parsing
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
 
@@ -64,10 +66,13 @@ class OCRServiceClient(BaseServiceClient):
             "image": image,
             "region": region,
         }
+        if game:
+            json_data["game"] = game
 
         logger.info(
             "Extracting text from image",
             region=region,
+            game=game,
             image_length=len(image) if image else 0,
         )
 

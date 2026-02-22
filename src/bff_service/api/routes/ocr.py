@@ -34,6 +34,7 @@ class OCRRequest(BaseModel):
         "top",
         description="Region of card to focus on (top=name, full=entire card, auto=detect)",
     )
+    game: str | None = Field(None, description="Game identifier: 'mtg', 'lairen', etc.")
 
 
 class OCRTextCandidate(BaseModel):
@@ -267,24 +268,27 @@ async def extract_text(
         result = await client.extract_text(
             image=request.image,
             region=request.region,
+            game=request.game,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
     finally:
         await client.close()
 
-    # Validate set_code candidates against catalog
-    if result.get("set_info"):
-        result["set_info"] = await _validate_set_candidates(result["set_info"])
+    # For Lairen TCG, skip catalog validation (Lairen set names won't match MTG catalog)
+    if request.game != "lairen":
+        # Validate set_code candidates against catalog
+        if result.get("set_info"):
+            result["set_info"] = await _validate_set_candidates(result["set_info"])
 
-    # Validate collector_number by cross-referencing with detected card name
-    if result.get("set_info") and result.get("text"):
-        result["set_info"] = await _validate_collector_number(
-            card_name=result["text"],
-            set_info=result["set_info"],
-            tenant_id=str(user.tenant_id),
-            user_id=str(user.user_id),
-        )
+        # Validate collector_number by cross-referencing with detected card name
+        if result.get("set_info") and result.get("text"):
+            result["set_info"] = await _validate_collector_number(
+                card_name=result["text"],
+                set_info=result["set_info"],
+                tenant_id=str(user.tenant_id),
+                user_id=str(user.user_id),
+            )
 
     return result
 
