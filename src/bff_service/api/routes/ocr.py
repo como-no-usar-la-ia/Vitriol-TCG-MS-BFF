@@ -3,6 +3,7 @@
 Proxies requests to the OCR Service while propagating
 tenant/user context from JWT authentication.
 Enriches OCR results by validating set codes against the catalog.
+Validates collector_number by cross-referencing with detected card name.
 """
 
 import logging
@@ -10,6 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body
 from pydantic import BaseModel, Field
+from thefuzz import fuzz
 
 from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.services.ocr_client import OCRServiceClient
@@ -46,9 +48,12 @@ class SetInfo(BaseModel):
     """Set information extracted from card image."""
 
     set_code: str | None = Field(None, description="Validated set code (None if not found in catalog)")
-    collector_number: str | None = Field(None, description="Collector number")
+    collector_number: str | None = Field(None, description="Collector number (corrected if mismatch detected)")
     set_code_candidates: list[str] = Field(default_factory=list, description="All set code candidates from OCR")
     raw_text: str = Field("", description="Raw OCR text from bottom region")
+    collector_number_corrected: bool | None = Field(None, description="True if collector_number was auto-corrected")
+    original_collector_number: str | None = Field(None, description="Original collector_number before correction")
+    collector_number_uncertain: bool | None = Field(None, description="True if collector_number could not be validated")
 
 
 class OCRResponse(BaseModel):
@@ -118,6 +123,110 @@ async def _validate_set_candidates(set_info: dict | None) -> dict | None:
     return set_info
 
 
+async def _validate_collector_number(
+    card_name: str,
+    set_info: dict | None,
+    tenant_id: str,
+    user_id: str,
+) -> dict | None:
+    """Validate collector_number by cross-referencing with detected card name.
+
+    When OCR detects a card name but the collector_number might be wrong
+    (common OCR errors like l→1, O→0), this function:
+    1. Looks up the card by set_code + collector_number
+    2. If name doesn't match, searches by name in the set
+    3. Returns corrected collector_number if found
+
+    Args:
+        card_name: Card name detected by OCR
+        set_info: Set info from OCR (set_code, collector_number)
+        tenant_id: Tenant ID for API calls
+        user_id: User ID for API calls
+
+    Returns:
+        Updated set_info with corrected collector_number, or original if no correction needed
+    """
+    if not set_info:
+        return set_info
+
+    set_code = set_info.get("set_code")
+    collector_number = set_info.get("collector_number")
+
+    if not set_code or not collector_number or not card_name:
+        return set_info
+
+    search_client = SearchServiceClient()
+    try:
+        # Step 1: Look up card by set + collector_number
+        found_card = await search_client.find_by_set_and_number(
+            set_code=set_code,
+            collector_number=collector_number,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+        if found_card:
+            found_name = found_card.get("name", "")
+            # Check if names match (fuzzy match with 70% threshold)
+            similarity = fuzz.token_sort_ratio(card_name.lower(), found_name.lower())
+
+            if similarity >= 70:
+                # Names match reasonably - collector_number is correct
+                logger.info(
+                    "Collector number validated: set=%s, num=%s, name='%s' vs '%s' (sim=%.0f%%)",
+                    set_code, collector_number, card_name, found_name, similarity,
+                )
+                return set_info
+
+            # Names don't match - collector_number is probably wrong
+            logger.warning(
+                "Collector number mismatch: set=%s, num=%s, detected='%s', found='%s' (sim=%.0f%%)",
+                set_code, collector_number, card_name, found_name, similarity,
+            )
+
+            # Step 2: Search by name in the set to find correct collector_number
+            search_result = await search_client.search(
+                query=card_name,
+                set_code=set_code,
+                limit=5,
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+
+            items = search_result.get("items", [])
+            for item in items:
+                item_name = item.get("name", "")
+                item_similarity = fuzz.token_sort_ratio(card_name.lower(), item_name.lower())
+
+                if item_similarity >= 80:
+                    # Found a better match
+                    correct_number = item.get("collector_number")
+                    if correct_number and correct_number != collector_number:
+                        logger.info(
+                            "Corrected collector_number: set=%s, %s -> %s (name='%s')",
+                            set_code, collector_number, correct_number, item_name,
+                        )
+                        set_info["collector_number"] = correct_number
+                        set_info["collector_number_corrected"] = True
+                        set_info["original_collector_number"] = collector_number
+                        return set_info
+
+            # No better match found - keep original but flag as uncertain
+            logger.warning(
+                "Could not find correct collector_number for '%s' in set %s",
+                card_name, set_code,
+            )
+            set_info["collector_number_uncertain"] = True
+
+        return set_info
+
+    except Exception:
+        logger.warning("Failed to validate collector number", exc_info=True)
+        return set_info
+    finally:
+        await search_client.close()
+
+
 # ================================================================================
 # Endpoints
 # ================================================================================
@@ -167,6 +276,15 @@ async def extract_text(
     # Validate set_code candidates against catalog
     if result.get("set_info"):
         result["set_info"] = await _validate_set_candidates(result["set_info"])
+
+    # Validate collector_number by cross-referencing with detected card name
+    if result.get("set_info") and result.get("text"):
+        result["set_info"] = await _validate_collector_number(
+            card_name=result["text"],
+            set_info=result["set_info"],
+            tenant_id=str(user.tenant_id),
+            user_id=str(user.user_id),
+        )
 
     return result
 

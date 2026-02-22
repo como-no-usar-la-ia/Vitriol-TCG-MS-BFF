@@ -67,6 +67,9 @@ dependencies = [
 
     # Redis (for future phases - rate limiting, cache)
     "redis>=5.0.1",
+
+    # Fuzzy string matching (for OCR validation)
+    "thefuzz>=0.22.0",
 ]
 
 [project.optional-dependencies]
