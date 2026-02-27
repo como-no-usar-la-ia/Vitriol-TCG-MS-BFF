@@ -559,6 +559,7 @@ async def search_semantic_global(
     q: str = Query(..., min_length=1, max_length=500, description="Natural language query"),
     limit: int = Query(20, ge=1, le=100, description="Maximum results"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
+    min_similarity: float = Query(0.5, ge=0.0, le=1.0, description="Minimum similarity threshold"),
 ) -> dict:
     """Semantic search on the full card catalog using vector embeddings.
 
@@ -567,6 +568,7 @@ async def search_semantic_global(
         q: Natural language query (e.g. "red creatures with haste")
         limit: Maximum number of results (default: 20)
         game_id: Optional game filter
+        min_similarity: Minimum similarity threshold (default: 0.5)
 
     Returns:
         Dict with query, results (catalog cards with similarity), total, metadata
@@ -581,6 +583,7 @@ async def search_semantic_global(
                 query=q,
                 limit=limit,
                 game_id=game_id,
+                min_similarity=min_similarity,
             )
         except Exception as e:
             raise HTTPException(
@@ -627,6 +630,7 @@ async def search_my_collection(
     q: str = Query(..., min_length=1, max_length=500, description="Natural language query"),
     limit: int = Query(20, ge=1, le=100, description="Maximum results"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
+    min_similarity: float = Query(0.5, ge=0.0, le=1.0, description="Minimum similarity threshold"),
 ) -> dict:
     """Semantic search within the user's personal collection.
 
@@ -639,6 +643,7 @@ async def search_my_collection(
         q: Natural language query (e.g. "red cards that deal damage")
         limit: Maximum number of results (default: 20)
         game_id: Optional game filter
+        min_similarity: Minimum similarity threshold (default: 0.5)
 
     Returns:
         Dict with query, results (only owned cards with all their printings), total, metadata
@@ -670,6 +675,7 @@ async def search_my_collection(
                 catalog_item_ids=catalog_item_ids,
                 limit=limit,
                 game_id=game_id,
+                min_similarity=min_similarity,
             )
         except Exception as e:
             raise HTTPException(

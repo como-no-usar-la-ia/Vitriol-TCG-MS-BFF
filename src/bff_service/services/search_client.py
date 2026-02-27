@@ -406,6 +406,84 @@ class SearchServiceClient(BaseServiceClient):
             params=params,
         )
 
+    async def find_by_translated_name(
+        self,
+        name: str,
+        lang: str,
+        *,
+        game_id: UUID | str | None = None,
+        limit: int = 10,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Find cards by their printed name in a non-English language.
+
+        Uses the printed_name_{lang} columns to resolve a non-English OCR
+        name (e.g., "Dragón de Shivan") to the English canonical name.
+
+        Args:
+            name: Printed card name in the target language
+            lang: Language code: es, fr, it, pt, de
+            game_id: Filter by game ID
+            limit: Maximum results
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            List of matching catalog item dicts (canonical name in "name" key)
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        params: dict[str, Any] = {
+            "name": name,
+            "lang": lang,
+            "limit": min(limit, 20),
+        }
+
+        if game_id:
+            params["game_id"] = str(game_id)
+
+        logger.info(
+            "Finding card by translated name",
+            name=name,
+            lang=lang,
+        )
+
+        result = await self.get(
+            "/search/by-translated-name",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+        return result.get("items", [])
+
+    async def find_by_any_translated_name(
+        self,
+        name: str,
+        *,
+        game_id: UUID | str | None = None,
+        limit: int = 10,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Find cards by printed name across ALL supported non-English languages.
+
+        Fallback for when language detection fails (e.g., "Tolsimir Sangrelobo"
+        has no accents so it's incorrectly detected as English).
+        """
+        params: dict[str, Any] = {"name": name, "limit": min(limit, 20)}
+        if game_id:
+            params["game_id"] = str(game_id)
+
+        result = await self.get(
+            "/search/by-any-translated-name",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+        return result.get("items", [])
+
     async def find_by_set_and_number(
         self,
         set_code: str,

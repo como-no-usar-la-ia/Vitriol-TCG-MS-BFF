@@ -35,6 +35,7 @@ class VectorServiceClient(BaseServiceClient):
         query: str,
         limit: int = 20,
         game_id: UUID | None = None,
+        min_similarity: float = 0.5,
     ) -> dict[str, Any]:
         """Semantic search on card catalog using embeddings.
 
@@ -42,6 +43,7 @@ class VectorServiceClient(BaseServiceClient):
             query: Natural language search query
             limit: Maximum number of results
             game_id: Optional game UUID to filter results
+            min_similarity: Minimum similarity threshold (0.0-1.0)
 
         Returns:
             Dict with 'items' list (canonical_name, similarity, oracle_text, etc.)
@@ -49,6 +51,7 @@ class VectorServiceClient(BaseServiceClient):
         json_data: dict[str, Any] = {
             "query": query,
             "limit": limit,
+            "min_similarity": min_similarity,
         }
         if game_id is not None:
             json_data["game_id"] = str(game_id)
@@ -64,6 +67,7 @@ class VectorServiceClient(BaseServiceClient):
         catalog_item_ids: list[str],
         limit: int = 20,
         game_id: UUID | None = None,
+        min_similarity: float = 0.5,
     ) -> dict[str, Any]:
         """Semantic search restricted to a set of catalog item IDs.
 
@@ -72,6 +76,7 @@ class VectorServiceClient(BaseServiceClient):
             catalog_item_ids: List of catalog item UUID strings to search within
             limit: Maximum number of results
             game_id: Optional game UUID to filter results
+            min_similarity: Minimum similarity threshold (0.0-1.0)
 
         Returns:
             Dict with 'items' list (canonical_name, similarity, etc.)
@@ -80,6 +85,7 @@ class VectorServiceClient(BaseServiceClient):
             "query": query,
             "catalog_item_ids": catalog_item_ids,
             "limit": limit,
+            "min_similarity": min_similarity,
         }
         if game_id is not None:
             json_data["game_id"] = str(game_id)
