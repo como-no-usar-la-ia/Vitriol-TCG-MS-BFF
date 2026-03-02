@@ -1002,5 +1002,112 @@ class LibraryServiceClient(BaseServiceClient):
             json_data={"canonical_names": canonical_names},
         )
 
+    # ========================================================================
+    # Deckbuilder Methods
+    # ========================================================================
+
+    async def validate_deck(
+        self,
+        deck_id: UUID | str,
+        format_name: str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Validate a deck against format rules.
+
+        Args:
+            deck_id: Deck UUID
+            format_name: Format to validate against (uses deck format if None)
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Validation result with is_valid, issues, and stats
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        logger.info(
+            "Validating deck",
+            deck_id=deck_id,
+            format_name=format_name,
+        )
+
+        # Build URL with query param
+        url = f"/decks/{deck_id}/validate"
+        if format_name:
+            url = f"{url}?format_name={format_name}"
+
+        return await self.post(
+            url,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data={},
+        )
+
+    async def analyze_deck(
+        self,
+        deck_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Analyze deck composition and statistics.
+
+        Args:
+            deck_id: Deck UUID
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Complete deck analysis (mana curve, colors, types)
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        logger.info("Analyzing deck", deck_id=deck_id)
+
+        return await self.get(
+            f"/decks/{deck_id}/analyze",
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+    async def get_deck_suggestions(
+        self,
+        deck_id: UUID | str,
+        limit: int = 10,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get card suggestions for deck improvement.
+
+        Args:
+            deck_id: Deck UUID
+            limit: Maximum suggestions
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Deck suggestions with reasons
+
+        Raises:
+            NotFoundError: Deck not found
+            ServiceClientError: Other service errors
+        """
+        logger.info(
+            "Getting deck suggestions",
+            deck_id=deck_id,
+            limit=limit,
+        )
+
+        return await self.get(
+            f"/decks/{deck_id}/suggestions",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params={"limit": min(limit, 50)},
+        )
+
 
 __all__ = ["LibraryServiceClient"]
