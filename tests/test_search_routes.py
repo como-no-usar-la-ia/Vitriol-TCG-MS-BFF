@@ -433,3 +433,207 @@ class TestSearchHealthEndpoint:
             assert response.status_code == 200
             data = response.json()
             assert data["status"] == "healthy"
+
+
+# ================================================================================
+# POST /search/hybrid Endpoint Tests
+# ================================================================================
+
+
+class TestHybridSearchEndpoint:
+    """Tests for POST /api/v1/search/hybrid endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_hybrid_search_success(self, app_with_auth: FastAPI) -> None:
+        """Test successful hybrid search combining full-text and semantic."""
+        fulltext_response = {
+            "items": [
+                {
+                    "id": str(uuid4()),
+                    "canonical_name": "Lightning Bolt",
+                    "set_code": "LEA",
+                    "collector_number": "161",
+                    "rarity": "common",
+                    "type_line": "Instant",
+                    "score": 95,
+                }
+            ],
+            "total": 1,
+        }
+
+        semantic_response = {
+            "items": [
+                {
+                    "id": str(uuid4()),
+                    "canonical_name": "Lightning Bolt",
+                    "set_code": "LEA",
+                    "similarity": 0.92,
+                    "type_line": "Instant",
+                }
+            ],
+        }
+
+        with patch("bff_service.api.routes.search.SearchServiceClient") as MockSearchClient, \
+             patch("bff_service.api.routes.search.VectorServiceClient") as MockVectorClient:
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value=fulltext_response)
+            mock_search.close = AsyncMock()
+            MockSearchClient.return_value = mock_search
+
+            mock_vector = MagicMock()
+            mock_vector.semantic_search = AsyncMock(return_value=semantic_response)
+            mock_vector.close = AsyncMock()
+            MockVectorClient.return_value = mock_vector
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/search/hybrid",
+                json={"query": "red instant deals damage"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["query"] == "red instant deals damage"
+            assert data["total"] >= 1
+            assert "results" in data
+            # Check that hybrid_score is present
+            if data["results"]:
+                assert "hybrid_score" in data["results"][0]
+                assert "source" in data["results"][0]
+
+    @pytest.mark.asyncio
+    async def test_hybrid_search_custom_weights(self, app_with_auth: FastAPI) -> None:
+        """Test hybrid search with custom weights."""
+        fulltext_response = {"items": [], "total": 0}
+        semantic_response = {"items": []}
+
+        with patch("bff_service.api.routes.search.SearchServiceClient") as MockSearchClient, \
+             patch("bff_service.api.routes.search.VectorServiceClient") as MockVectorClient:
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value=fulltext_response)
+            mock_search.close = AsyncMock()
+            MockSearchClient.return_value = mock_search
+
+            mock_vector = MagicMock()
+            mock_vector.semantic_search = AsyncMock(return_value=semantic_response)
+            mock_vector.close = AsyncMock()
+            MockVectorClient.return_value = mock_vector
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/search/hybrid",
+                json={
+                    "query": "test",
+                    "fulltext_weight": 0.8,
+                    "semantic_weight": 0.2,
+                },
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["metadata"]["fulltext_weight"] == 0.8
+            assert data["metadata"]["semantic_weight"] == 0.2
+
+    @pytest.mark.asyncio
+    async def test_hybrid_search_deduplication(self, app_with_auth: FastAPI) -> None:
+        """Test that results are deduplicated by canonical_name."""
+        # Same card appears in both full-text and semantic results
+        fulltext_response = {
+            "items": [
+                {
+                    "id": str(uuid4()),
+                    "canonical_name": "Shivan Dragon",
+                    "set_code": "LEA",
+                    "score": 85,
+                }
+            ],
+            "total": 1,
+        }
+
+        semantic_response = {
+            "items": [
+                {
+                    "id": str(uuid4()),
+                    "canonical_name": "Shivan Dragon",
+                    "set_code": "2XM",
+                    "similarity": 0.88,
+                }
+            ],
+        }
+
+        with patch("bff_service.api.routes.search.SearchServiceClient") as MockSearchClient, \
+             patch("bff_service.api.routes.search.VectorServiceClient") as MockVectorClient:
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value=fulltext_response)
+            mock_search.close = AsyncMock()
+            MockSearchClient.return_value = mock_search
+
+            mock_vector = MagicMock()
+            mock_vector.semantic_search = AsyncMock(return_value=semantic_response)
+            mock_vector.close = AsyncMock()
+            MockVectorClient.return_value = mock_vector
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/search/hybrid",
+                json={"query": "dragon"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            # Should only have ONE result (deduplicated)
+            canonical_names = [r["canonical_name"] for r in data["results"]]
+            assert canonical_names.count("Shivan Dragon") == 1
+            # Source should be 'hybrid' since it appeared in both
+            shivan_result = next(r for r in data["results"] if r["canonical_name"] == "Shivan Dragon")
+            assert shivan_result["source"] == "hybrid"
+            # Should have both scores
+            assert shivan_result["fulltext_score"] is not None
+            assert shivan_result["semantic_score"] is not None
+
+
+# ================================================================================
+# GET /search/hybrid Endpoint Tests
+# ================================================================================
+
+
+class TestHybridSearchGetEndpoint:
+    """Tests for GET /api/v1/search/hybrid endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_hybrid_search_get_success(self, app_with_auth: FastAPI) -> None:
+        """Test hybrid search via GET."""
+        fulltext_response = {
+            "items": [
+                {
+                    "id": str(uuid4()),
+                    "canonical_name": "Counterspell",
+                    "set_code": "ICE",
+                    "score": 90,
+                }
+            ],
+            "total": 1,
+        }
+
+        semantic_response = {"items": []}
+
+        with patch("bff_service.api.routes.search.SearchServiceClient") as MockSearchClient, \
+             patch("bff_service.api.routes.search.VectorServiceClient") as MockVectorClient:
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value=fulltext_response)
+            mock_search.close = AsyncMock()
+            MockSearchClient.return_value = mock_search
+
+            mock_vector = MagicMock()
+            mock_vector.semantic_search = AsyncMock(return_value=semantic_response)
+            mock_vector.close = AsyncMock()
+            MockVectorClient.return_value = mock_vector
+
+            client = TestClient(app_with_auth)
+            response = client.get("/api/v1/search/hybrid?q=counter&limit=10")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["query"] == "counter"
+            assert data["metadata"]["search_type"] == "hybrid"
+

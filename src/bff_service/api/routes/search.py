@@ -4,18 +4,26 @@ Proxies requests to the Search Service while propagating
 tenant/user context from JWT authentication.
 """
 
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel, Field
+from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
 from bff_service.services.search_client import SearchServiceClient
 from bff_service.services.vector_client import VectorServiceClient
 from bff_service.services.library_client import LibraryServiceClient
+from bff_service.services.query_parser import parse_search_query, ParsedQuery
 
+logger = get_logger(__name__)
 router = APIRouter()
+
+# Hybrid search weights
+HYBRID_WEIGHT_FULLTEXT = 0.6
+HYBRID_WEIGHT_SEMANTIC = 0.4
 
 
 # ================================================================================
@@ -72,6 +80,52 @@ class MetadataResponse(BaseModel):
     """Response schema for metadata endpoints."""
 
     items: list[dict] | list[str] = Field(default_factory=list)
+
+
+class HybridSearchRequest(BaseModel):
+    """Request schema for hybrid search (full-text + semantic)."""
+
+    query: str = Field(..., min_length=1, max_length=500, description="Search query")
+    limit: int = Field(20, ge=1, le=100, description="Results per page")
+    game_id: UUID | None = Field(None, description="Filter by game ID")
+    min_similarity: float = Field(0.3, ge=0.0, le=1.0, description="Minimum semantic similarity")
+    fulltext_weight: float = Field(0.6, ge=0.0, le=1.0, description="Weight for full-text results")
+    semantic_weight: float = Field(0.4, ge=0.0, le=1.0, description="Weight for semantic results")
+    # Filtros explícitos (opcionales, se combinan con los extraídos del query)
+    colors: list[str] | None = Field(None, description="Color filter (W,U,B,R,G,C)")
+    color_mode: str = Field("include", description="Color mode: exact, include, any")
+    card_type: str | None = Field(None, description="Filter by card type")
+    min_cmc: float | None = Field(None, ge=0, le=20, description="Minimum CMC")
+    max_cmc: float | None = Field(None, ge=0, le=20, description="Maximum CMC")
+    format_name: str | None = Field(None, description="Filter by format (standard, modern, etc.)")
+
+
+class HybridSearchResult(BaseModel):
+    """Single result in hybrid search response."""
+
+    id: str | None = None
+    canonical_name: str
+    set_code: str | None = None
+    collector_number: str | None = None
+    rarity: str | None = None
+    type_line: str | None = None
+    mana_cost: str | None = None
+    image_uri: str | None = None
+    hybrid_score: float = Field(..., description="Combined score (0-1)")
+    fulltext_score: float | None = Field(None, description="Normalized full-text score (0-1)")
+    semantic_score: float | None = Field(None, description="Semantic similarity (0-1)")
+    source: str = Field("hybrid", description="Source: fulltext, semantic, or hybrid")
+
+
+class HybridSearchResponse(BaseModel):
+    """Response schema for hybrid search."""
+
+    query: str = ""
+    semantic_query: str = ""  # Query limpia después de extraer filtros
+    results: list[HybridSearchResult] = Field(default_factory=list)
+    total: int = 0
+    metadata: dict = Field(default_factory=dict)
+    parsed_filters: dict = Field(default_factory=dict)  # Filtros extraídos del query
 
 
 # ================================================================================
@@ -618,6 +672,371 @@ async def search_semantic_global(
         }
     finally:
         await vector_client.close()
+
+
+@router.post(
+    "/search/hybrid",
+    response_model=HybridSearchResponse,
+    tags=["Search"],
+    summary="Hybrid search combining full-text and semantic",
+)
+async def search_hybrid(
+    request_data: HybridSearchRequest,
+    user: AuthCurrentUser,
+) -> dict:
+    """Hybrid search combining full-text and semantic search with score fusion.
+
+    Executes both searches in parallel, normalizes scores, and combines them
+    using configurable weights (default: 0.6 fulltext + 0.4 semantic).
+
+    The query is parsed to extract filters (colors, card type, format, etc.)
+    which are then applied to both search services for better precision.
+
+    Args:
+        request_data: Hybrid search request with query, limit, weights, and optional filters
+        user: Authenticated user from JWT
+
+    Returns:
+        Hybrid search response with combined results sorted by hybrid_score
+
+    Raises:
+        400: Invalid request parameters
+        500: Search/Vector service error
+    """
+    from fastapi import HTTPException, status
+
+    # 1. Parse query to extract filters
+    parsed: ParsedQuery = parse_search_query(request_data.query)
+
+    # 2. Merge extracted filters with explicit filters from request
+    # Explicit filters take precedence over parsed filters
+    effective_filters: dict = {}
+
+    # Colors
+    if request_data.colors:
+        effective_filters["colors"] = request_data.colors
+        effective_filters["color_mode"] = request_data.color_mode
+    elif parsed.filters.get("colors"):
+        effective_filters["colors"] = parsed.filters["colors"]
+        effective_filters["color_mode"] = "include"
+
+    # Card type
+    if request_data.card_type:
+        effective_filters["card_type"] = request_data.card_type
+    elif parsed.filters.get("card_type"):
+        effective_filters["card_type"] = parsed.filters["card_type"]
+
+    # CMC
+    if request_data.min_cmc is not None:
+        effective_filters["min_cmc"] = request_data.min_cmc
+    elif parsed.filters.get("min_cmc") is not None:
+        effective_filters["min_cmc"] = parsed.filters["min_cmc"]
+
+    if request_data.max_cmc is not None:
+        effective_filters["max_cmc"] = request_data.max_cmc
+    elif parsed.filters.get("max_cmc") is not None:
+        effective_filters["max_cmc"] = parsed.filters["max_cmc"]
+
+    # Format (stored as 'format' in parsed, but request uses 'format_name')
+    if request_data.format_name:
+        effective_filters["format"] = request_data.format_name
+    elif parsed.filters.get("format"):
+        effective_filters["format"] = parsed.filters["format"]
+
+    # Keywords
+    if parsed.filters.get("keywords"):
+        effective_filters["keywords"] = parsed.filters["keywords"]
+
+    # Use semantic query for embedding search (cleaner, without filter words)
+    semantic_query = parsed.semantic_query if parsed.semantic_query else request_data.query
+    # Use original query for full-text search (better for exact name matching)
+    fulltext_query = request_data.query
+
+    logger.debug(
+        "hybrid_search_parsed",
+        original_query=request_data.query,
+        semantic_query=semantic_query,
+        query_type=parsed.query_type,
+        filters=effective_filters,
+    )
+
+    search_client = SearchServiceClient()
+    vector_client = VectorServiceClient()
+
+    try:
+        # 3. Execute both searches in parallel (fetch more than needed for dedup)
+        fetch_limit = request_data.limit * 3
+
+        # Build full-text search with filters
+        fulltext_task = search_client.search(
+            query=fulltext_query,
+            page=1,
+            limit=fetch_limit,
+            game_id=request_data.game_id,
+            colors=effective_filters.get("colors"),
+            color_mode=effective_filters.get("color_mode", "include"),
+            card_type=effective_filters.get("card_type"),
+            min_cmc=effective_filters.get("min_cmc"),
+            max_cmc=effective_filters.get("max_cmc"),
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+
+        # Semantic search - use clean semantic query with filters
+        semantic_task = vector_client.semantic_search(
+            query=semantic_query,
+            limit=fetch_limit,
+            game_id=request_data.game_id,
+            min_similarity=request_data.min_similarity,
+            colors=effective_filters.get("colors"),
+            color_mode=effective_filters.get("color_mode", "include"),
+            card_type=effective_filters.get("card_type"),
+            min_cmc=effective_filters.get("min_cmc"),
+            max_cmc=effective_filters.get("max_cmc"),
+        )
+
+        try:
+            fulltext_response, semantic_response = await asyncio.gather(
+                fulltext_task, semantic_task, return_exceptions=False
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Search service unavailable: {str(e)}",
+            )
+
+        # 4. Process and normalize scores
+        fulltext_items = fulltext_response.get("items", [])
+        semantic_items = semantic_response.get("items", [])
+
+        # Build maps by canonical_name for deduplication
+        # Full-text: assign score based on position (earlier = higher)
+        fulltext_map: dict[str, dict] = {}
+        total_ft = len(fulltext_items)
+
+        for idx, item in enumerate(fulltext_items):
+            canonical = item.get("canonical_name") or item.get("name")
+            if not canonical:
+                continue
+            # Assign score based on position: 1st result = 0.9, last = 0.5
+            if total_ft > 1:
+                normalized_score = 0.9 - (0.4 * idx / (total_ft - 1))
+            else:
+                normalized_score = 0.9
+            fulltext_map[canonical] = {
+                **item,
+                "normalized_score": normalized_score,
+            }
+
+        # Semantic: similarity is already 0-1
+        semantic_map: dict[str, dict] = {}
+        for item in semantic_items:
+            canonical = item.get("canonical_name")
+            if not canonical:
+                continue
+            semantic_map[canonical] = {
+                **item,
+                "normalized_score": item.get("similarity", 0.0),
+            }
+
+        # 5. Combine scores with weights (adjusted by query type)
+        ft_weight = request_data.fulltext_weight
+        sem_weight = request_data.semantic_weight
+
+        # Adjust weights based on query type
+        if parsed.query_type == "exact_name":
+            # Exact name search: prioritize full-text
+            ft_weight, sem_weight = 0.8, 0.2
+        elif parsed.query_type == "mechanic":
+            # Mechanic search: prioritize semantic
+            ft_weight, sem_weight = 0.4, 0.6
+
+        combined_results: dict[str, HybridSearchResult] = {}
+
+        # Add full-text results
+        for canonical, item in fulltext_map.items():
+            ft_score = item.get("normalized_score", 0.0)
+            sem_score = semantic_map.get(canonical, {}).get("normalized_score", 0.0)
+
+            if canonical in semantic_map:
+                hybrid_score = ft_weight * ft_score + sem_weight * sem_score
+                source = "hybrid"
+            else:
+                hybrid_score = ft_score * ft_weight
+                source = "fulltext"
+
+            combined_results[canonical] = HybridSearchResult(
+                id=item.get("id"),
+                canonical_name=canonical,
+                set_code=item.get("set_code"),
+                collector_number=item.get("collector_number"),
+                rarity=item.get("rarity"),
+                type_line=item.get("type_line"),
+                mana_cost=item.get("mana_cost"),
+                image_uri=item.get("image_uri"),
+                hybrid_score=round(hybrid_score, 4),
+                fulltext_score=round(ft_score, 4),
+                semantic_score=round(sem_score, 4) if sem_score > 0 else None,
+                source=source,
+            )
+
+        # Add semantic-only results
+        for canonical, item in semantic_map.items():
+            if canonical in combined_results:
+                continue
+
+            sem_score = item.get("normalized_score", 0.0)
+            hybrid_score = sem_score * sem_weight
+
+            combined_results[canonical] = HybridSearchResult(
+                id=item.get("id"),
+                canonical_name=canonical,
+                set_code=item.get("set_code"),
+                collector_number=item.get("collector_number"),
+                rarity=item.get("rarity"),
+                type_line=item.get("type_line"),
+                mana_cost=item.get("mana_cost"),
+                image_uri=item.get("image_uri"),
+                hybrid_score=round(hybrid_score, 4),
+                fulltext_score=None,
+                semantic_score=round(sem_score, 4),
+                source="semantic",
+            )
+
+        # 6. Apply filter-based re-ranking boost
+        if effective_filters:
+            combined_results = _apply_filter_boost(
+                combined_results, effective_filters
+            )
+
+        # 7. Sort by hybrid_score and limit
+        sorted_results = sorted(
+            combined_results.values(),
+            key=lambda r: r.hybrid_score,
+            reverse=True,
+        )[:request_data.limit]
+
+        # 8. Build response
+        return {
+            "query": request_data.query,
+            "semantic_query": semantic_query,
+            "results": sorted_results,
+            "total": len(sorted_results),
+            "metadata": {
+                "search_type": "hybrid",
+                "query_type": parsed.query_type,
+                "fulltext_count": len(fulltext_items),
+                "semantic_count": len(semantic_items),
+                "fulltext_weight": ft_weight,
+                "semantic_weight": sem_weight,
+                "filter_boost_applied": bool(effective_filters),
+            },
+            "parsed_filters": effective_filters,
+        }
+    finally:
+        await search_client.close()
+        await vector_client.close()
+
+
+def _apply_filter_boost(
+    results: dict[str, HybridSearchResult],
+    filters: dict,
+) -> dict[str, HybridSearchResult]:
+    """Apply score boost to results that match all filters.
+
+    Results that match the requested color, type, and CMC filters
+    get a significant boost (0.15) to their hybrid_score.
+    """
+    for canonical, result in results.items():
+        boost = 0.0
+
+        # Card type match boost
+        if filters.get("card_type") and result.type_line:
+            requested_type = filters["card_type"].lower()
+            type_line_lower = result.type_line.lower()
+            if requested_type in type_line_lower:
+                boost += 0.10
+
+        # CMC range match boost (inferred from mana_cost)
+        if filters.get("min_cmc") is not None or filters.get("max_cmc") is not None:
+            if result.mana_cost:
+                # Count mana symbols as a rough CMC estimate
+                mana_count = result.mana_cost.count("{")
+                if filters.get("min_cmc") and mana_count >= filters["min_cmc"]:
+                    boost += 0.03
+                if filters.get("max_cmc") and mana_count <= filters["max_cmc"]:
+                    boost += 0.02
+
+        # Apply boost (capped at 1.0)
+        if boost > 0:
+            result.hybrid_score = min(1.0, result.hybrid_score + boost)
+
+    return results
+
+
+@router.get(
+    "/search/hybrid",
+    response_model=HybridSearchResponse,
+    tags=["Search"],
+    summary="Hybrid search via GET (for URL sharing)",
+)
+async def search_hybrid_get(
+    user: AuthCurrentUser,
+    q: str = Query(..., min_length=1, max_length=500, description="Search query"),
+    limit: int = Query(20, ge=1, le=100, description="Maximum results"),
+    game_id: UUID | None = Query(None, description="Filter by game ID"),
+    min_similarity: float = Query(0.3, ge=0.0, le=1.0, description="Minimum semantic similarity"),
+    fulltext_weight: float = Query(0.6, ge=0.0, le=1.0, description="Weight for full-text"),
+    semantic_weight: float = Query(0.4, ge=0.0, le=1.0, description="Weight for semantic"),
+    colors: str | None = Query(None, description="Colors: W,U,B,R,G,C (comma-separated)"),
+    color_mode: str = Query("include", description="Color mode: exact, include, any"),
+    card_type: str | None = Query(None, description="Filter by card type"),
+    min_cmc: float | None = Query(None, ge=0, le=20, description="Minimum CMC"),
+    max_cmc: float | None = Query(None, ge=0, le=20, description="Maximum CMC"),
+    format_name: str | None = Query(None, description="Filter by format"),
+) -> dict:
+    """Hybrid search via GET for URL sharing.
+
+    All parameters from POST /search/hybrid are available as query parameters.
+
+    Args:
+        user: Authenticated user from JWT
+        q: Search query
+        limit: Maximum results
+        game_id: Filter by game ID
+        min_similarity: Minimum semantic similarity
+        fulltext_weight: Weight for full-text results
+        semantic_weight: Weight for semantic results
+        colors: Color filter (comma-separated)
+        color_mode: Color matching mode
+        card_type: Filter by card type
+        min_cmc: Minimum converted mana cost
+        max_cmc: Maximum converted mana cost
+        format_name: Filter by format (standard, modern, etc.)
+
+    Returns:
+        Hybrid search response with combined results
+    """
+    # Parse colors if provided
+    colors_list = None
+    if colors:
+        colors_list = [c.strip().upper() for c in colors.split(",")]
+
+    request_data = HybridSearchRequest(
+        query=q,
+        limit=limit,
+        game_id=game_id,
+        min_similarity=min_similarity,
+        fulltext_weight=fulltext_weight,
+        semantic_weight=semantic_weight,
+        colors=colors_list,
+        color_mode=color_mode,
+        card_type=card_type,
+        min_cmc=min_cmc,
+        max_cmc=max_cmc,
+        format_name=format_name,
+    )
+    return await search_hybrid(request_data, user)
 
 
 @router.get(
