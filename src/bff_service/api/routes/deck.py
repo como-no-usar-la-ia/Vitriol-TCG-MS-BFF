@@ -3,15 +3,24 @@
 Proxies requests to the Library Service for deck management.
 """
 
+import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
 from bff_service.services.library_client import LibraryServiceClient
+from bff_service.services.base_client import (
+    ServiceClientError,
+    NotFoundError,
+    InternalServiceError,
+)
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -312,6 +321,221 @@ async def get_deck_stats(
             deck_id=deck_id,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+# ================================================================================
+# Deckbuilder Endpoints
+# ================================================================================
+
+
+@router.post(
+    "/decks/{deck_id}/validate",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Validate deck against format rules",
+)
+async def validate_deck(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+    format_name: str | None = Query(None, description="Format to validate against"),
+) -> dict:
+    """Validate a deck against format rules.
+
+    Checks deck size, card copies, banned/restricted lists.
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+        format_name: Format to validate against (uses deck format if None)
+
+    Returns:
+        Validation result with is_valid, issues, and stats
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.validate_deck(
+            deck_id=deck_id,
+            format_name=format_name,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    except NotFoundError as e:
+        logger.warning(
+            "Deck not found for validation",
+            deck_id=str(deck_id),
+            error=e.message,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"error": e.message, "code": "DECK_NOT_FOUND"},
+        )
+    except InternalServiceError as e:
+        logger.error(
+            "Library service error during deck validation",
+            deck_id=str(deck_id),
+            error=e.message,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": "Library service unavailable", "code": "SERVICE_ERROR"},
+        )
+    except ServiceClientError as e:
+        logger.error(
+            "Unexpected service error during deck validation",
+            deck_id=str(deck_id),
+            error=e.message,
+            status_code=e.status_code,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": e.message, "code": "SERVICE_ERROR"},
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}/analyze",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Analyze deck composition",
+)
+async def analyze_deck(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+) -> dict:
+    """Analyze deck composition and statistics.
+
+    Provides mana curve, color distribution, type breakdown.
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+
+    Returns:
+        Complete deck analysis
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.analyze_deck(
+            deck_id=deck_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    except NotFoundError as e:
+        logger.warning(
+            "Deck not found for analysis",
+            deck_id=str(deck_id),
+            error=e.message,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"error": e.message, "code": "DECK_NOT_FOUND"},
+        )
+    except InternalServiceError as e:
+        logger.error(
+            "Library service error during deck analysis",
+            deck_id=str(deck_id),
+            error=e.message,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": "Library service unavailable", "code": "SERVICE_ERROR"},
+        )
+    except ServiceClientError as e:
+        logger.error(
+            "Unexpected service error during deck analysis",
+            deck_id=str(deck_id),
+            error=e.message,
+            status_code=e.status_code,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": e.message, "code": "SERVICE_ERROR"},
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}/suggestions",
+    response_model=dict,
+    tags=["Decks"],
+    summary="Get card suggestions for deck",
+)
+async def get_deck_suggestions(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+    limit: int = Query(10, ge=1, le=50, description="Maximum suggestions"),
+) -> dict:
+    """Get card suggestions for deck improvement.
+
+    Suggests cards based on color identity, format staples, and gaps.
+
+    Args:
+        deck_id: Deck UUID
+        user: Authenticated user from JWT
+        limit: Maximum suggestions
+
+    Returns:
+        Deck suggestions with reasons
+
+    Raises:
+        404: Deck not found
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.get_deck_suggestions(
+            deck_id=deck_id,
+            limit=limit,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    except NotFoundError as e:
+        logger.warning(
+            "Deck not found for suggestions",
+            deck_id=str(deck_id),
+            error=e.message,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"error": e.message, "code": "DECK_NOT_FOUND"},
+        )
+    except InternalServiceError as e:
+        logger.error(
+            "Library service error during deck suggestions",
+            deck_id=str(deck_id),
+            error=e.message,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": "Library service unavailable", "code": "SERVICE_ERROR"},
+        )
+    except ServiceClientError as e:
+        logger.error(
+            "Unexpected service error during deck suggestions",
+            deck_id=str(deck_id),
+            error=e.message,
+            status_code=e.status_code,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": e.message, "code": "SERVICE_ERROR"},
         )
     finally:
         await client.close()

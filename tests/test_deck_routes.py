@@ -334,3 +334,619 @@ class TestDeckRoutes:
             assert response.status_code == 200
             data = response.json()
             assert data["card_count"] == 60
+
+
+# ================================================================================
+# Deckbuilder Endpoint Tests
+# ================================================================================
+
+
+class TestDeckbuilderRoutes:
+    """Tests for deckbuilder endpoints (validate, analyze, suggestions)."""
+
+    def test_validate_deck_success(self, client):
+        """Test successful deck validation."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "is_valid": True,
+            "format_name": "Standard",
+            "issues": [],
+            "stats": {
+                "total_cards": 60,
+                "unique_cards": 30,
+                "color_distribution": {"R": 20, "W": 20, "C": 20},
+                "type_distribution": {"Creature": 20, "Instant": 15, "Land": 20, "Sorcery": 5},
+            },
+            "total_cards": 60,
+            "unique_cards": 30,
+            "commander": None,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.validate_deck",
+            new_callable=AsyncMock,
+        ) as mock_validate:
+            mock_validate.return_value = mock_response
+
+            response = client.post(f"/api/v1/decks/{deck_id}/validate")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["is_valid"] is True
+            assert data["format_name"] == "Standard"
+            assert data["total_cards"] == 60
+
+    def test_validate_deck_with_format_name(self, client):
+        """Test deck validation with explicit format."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "is_valid": False,
+            "format_name": "Commander",
+            "issues": [
+                {
+                    "severity": "error",
+                    "code": "MISSING_COMMANDER",
+                    "message": "Commander requires a commander",
+                    "details": {},
+                }
+            ],
+            "stats": {},
+            "total_cards": 99,
+            "unique_cards": 99,
+            "commander": None,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.validate_deck",
+            new_callable=AsyncMock,
+        ) as mock_validate:
+            mock_validate.return_value = mock_response
+
+            response = client.post(
+                f"/api/v1/decks/{deck_id}/validate",
+                params={"format_name": "commander"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["is_valid"] is False
+            assert data["format_name"] == "Commander"
+            assert len(data["issues"]) == 1
+            assert data["issues"][0]["code"] == "MISSING_COMMANDER"
+
+    def test_validate_deck_invalid(self, client):
+        """Test deck validation with multiple issues."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "is_valid": False,
+            "format_name": "Standard",
+            "issues": [
+                {
+                    "severity": "error",
+                    "code": "DECK_TOO_SMALL",
+                    "message": "Deck has 50 cards, minimum is 60",
+                    "details": {"actual": 50, "required": 60},
+                },
+                {
+                    "severity": "error",
+                    "code": "TOO_MANY_COPIES",
+                    "message": "'Lightning Bolt' has 8 copies, maximum is 4",
+                    "details": {"card_name": "Lightning Bolt", "actual": 8, "maximum": 4},
+                },
+                {
+                    "severity": "error",
+                    "code": "BANNED_CARD",
+                    "message": "'Splinter Twin' is banned in Standard",
+                    "details": {"card_name": "Splinter Twin", "format": "Standard"},
+                },
+            ],
+            "stats": {},
+            "total_cards": 50,
+            "unique_cards": 10,
+            "commander": None,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.validate_deck",
+            new_callable=AsyncMock,
+        ) as mock_validate:
+            mock_validate.return_value = mock_response
+
+            response = client.post(f"/api/v1/decks/{deck_id}/validate")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["is_valid"] is False
+            assert len(data["issues"]) == 3
+
+    def test_validate_deck_commander_issues(self, client):
+        """Test deck validation for Commander-specific issues."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "is_valid": False,
+            "format_name": "Commander",
+            "issues": [
+                {
+                    "severity": "error",
+                    "code": "INVALID_COMMANDER",
+                    "message": "'Lightning Bolt' is not a Legendary creature",
+                    "details": {"type_line": "Instant"},
+                },
+            ],
+            "stats": {},
+            "total_cards": 100,
+            "unique_cards": 100,
+            "commander": "Lightning Bolt",
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.validate_deck",
+            new_callable=AsyncMock,
+        ) as mock_validate:
+            mock_validate.return_value = mock_response
+
+            response = client.post(
+                f"/api/v1/decks/{deck_id}/validate",
+                params={"format_name": "commander"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["is_valid"] is False
+            assert data["issues"][0]["code"] == "INVALID_COMMANDER"
+
+    def test_analyze_deck_success(self, client):
+        """Test successful deck analysis."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "deck_id": str(deck_id),
+            "deck_name": "Red Deck Wins",
+            "total_cards": 60,
+            "unique_cards": 25,
+            "mana_curve": [
+                {"cmc": 0, "count": 0, "cards": []},
+                {"cmc": 1, "count": 12, "cards": ["Lightning Bolt", "Goblin Guide"]},
+                {"cmc": 2, "count": 8, "cards": ["Keldon Marauders"]},
+                {"cmc": 3, "count": 6, "cards": []},
+                {"cmc": 4, "count": 4, "cards": []},
+                {"cmc": 5, "count": 2, "cards": []},
+                {"cmc": 6, "count": 2, "cards": []},
+                {"cmc": 7, "count": 0, "cards": []},
+            ],
+            "average_cmc": 1.85,
+            "color_distribution": [
+                {"color": "R", "count": 40, "percentage": 66.7, "symbols": "{R}"},
+            ],
+            "color_identity": ["R"],
+            "type_distribution": [
+                {"type_name": "Creature", "count": 20, "percentage": 33.3},
+                {"type_name": "Instant", "count": 12, "percentage": 20.0},
+                {"type_name": "Sorcery", "count": 8, "percentage": 13.3},
+                {"type_name": "Land", "count": 20, "percentage": 33.3},
+            ],
+            "estimated_price_usd": None,
+            "commander": None,
+            "land_count": 20,
+            "creature_count": 20,
+            "spell_count": 20,
+            "non_land_permanents": 20,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.analyze_deck",
+            new_callable=AsyncMock,
+        ) as mock_analyze:
+            mock_analyze.return_value = mock_response
+
+            response = client.get(f"/api/v1/decks/{deck_id}/analyze")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["deck_name"] == "Red Deck Wins"
+            assert data["total_cards"] == 60
+            assert data["average_cmc"] == 1.85
+            assert len(data["mana_curve"]) == 8
+
+    def test_analyze_deck_commander(self, client):
+        """Test deck analysis for Commander deck."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "deck_id": str(deck_id),
+            "deck_name": "Elesh Norn Control",
+            "total_cards": 100,
+            "unique_cards": 100,
+            "mana_curve": [
+                {"cmc": 0, "count": 2, "cards": []},
+                {"cmc": 1, "count": 5, "cards": []},
+                {"cmc": 2, "count": 10, "cards": []},
+                {"cmc": 3, "count": 15, "cards": []},
+                {"cmc": 4, "count": 20, "cards": []},
+                {"cmc": 5, "count": 15, "cards": []},
+                {"cmc": 6, "count": 10, "cards": []},
+                {"cmc": 7, "count": 8, "cards": []},
+            ],
+            "average_cmc": 3.92,
+            "color_distribution": [
+                {"color": "W", "count": 60, "percentage": 60.0, "symbols": "{W}"},
+            ],
+            "color_identity": ["W"],
+            "type_distribution": [
+                {"type_name": "Creature", "count": 25, "percentage": 25.0},
+                {"type_name": "Instant", "count": 15, "percentage": 15.0},
+                {"type_name": "Sorcery", "count": 10, "percentage": 10.0},
+                {"type_name": "Artifact", "count": 10, "percentage": 10.0},
+                {"type_name": "Enchantment", "count": 15, "percentage": 15.0},
+                {"type_name": "Land", "count": 35, "percentage": 35.0},
+            ],
+            "estimated_price_usd": 250.50,
+            "commander": "Elesh Norn, Grand Cenobite",
+            "land_count": 35,
+            "creature_count": 25,
+            "spell_count": 25,
+            "non_land_permanents": 50,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.analyze_deck",
+            new_callable=AsyncMock,
+        ) as mock_analyze:
+            mock_analyze.return_value = mock_response
+
+            response = client.get(f"/api/v1/decks/{deck_id}/analyze")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["commander"] == "Elesh Norn, Grand Cenobite"
+            assert data["unique_cards"] == 100  # Singleton
+
+    def test_get_suggestions_success(self, client):
+        """Test successful deck suggestions."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "deck_id": str(deck_id),
+            "deck_name": "Red Deck Wins",
+            "current_card_count": 60,
+            "suggestions": [
+                {
+                    "card_name": "Lightning Bolt",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Format staple for R deck",
+                    "relevance_score": 0.8,
+                    "category": "staple",
+                    "type_line": "Instant",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/bolt.jpg",
+                },
+                {
+                    "card_name": "Goblin Guide",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Format staple for R deck",
+                    "relevance_score": 0.75,
+                    "category": "staple",
+                    "type_line": "Creature — Goblin Scout",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/guide.jpg",
+                },
+            ],
+            "mana_curve_suggestions": [],
+            "color_balance_suggestions": [
+                {
+                    "card_name": "Lightning Bolt",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Format staple for R deck",
+                    "relevance_score": 0.8,
+                    "category": "staple",
+                    "type_line": "Instant",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/bolt.jpg",
+                },
+            ],
+            "archetype_suggestions": [],
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_suggestions",
+            new_callable=AsyncMock,
+        ) as mock_suggestions:
+            mock_suggestions.return_value = mock_response
+
+            response = client.get(f"/api/v1/decks/{deck_id}/suggestions")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["deck_name"] == "Red Deck Wins"
+            assert len(data["suggestions"]) == 2
+            assert data["suggestions"][0]["card_name"] == "Lightning Bolt"
+
+    def test_get_suggestions_with_limit(self, client):
+        """Test deck suggestions with custom limit."""
+        deck_id = uuid.uuid4()
+
+        # Create 15 suggestions
+        suggestions = [
+            {
+                "card_name": f"Card {i}",
+                "catalog_item_id": str(uuid.uuid4()),
+                "reason": f"Suggestion {i}",
+                "relevance_score": 0.8 - (i * 0.01),
+                "category": "staple",
+                "type_line": "Instant",
+                "mana_cost": "{R}",
+                "image_uri": f"https://example.com/card{i}.jpg",
+            }
+            for i in range(15)
+        ]
+
+        mock_response = {
+            "deck_id": str(deck_id),
+            "deck_name": "Test Deck",
+            "current_card_count": 60,
+            "suggestions": suggestions[:5],  # Limited to 5
+            "mana_curve_suggestions": [],
+            "color_balance_suggestions": suggestions[:3],
+            "archetype_suggestions": [],
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_suggestions",
+            new_callable=AsyncMock,
+        ) as mock_suggestions:
+            mock_suggestions.return_value = mock_response
+
+            response = client.get(
+                f"/api/v1/decks/{deck_id}/suggestions",
+                params={"limit": 5},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert len(data["suggestions"]) == 5
+
+    def test_get_suggestions_with_categories(self, client):
+        """Test deck suggestions have proper categories."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "deck_id": str(deck_id),
+            "deck_name": "Test Deck",
+            "current_card_count": 60,
+            "suggestions": [
+                {
+                    "card_name": "Lightning Bolt",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Format staple",
+                    "relevance_score": 0.8,
+                    "category": "staple",
+                    "type_line": "Instant",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/bolt.jpg",
+                },
+                {
+                    "card_name": "Wasteland",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Utility land for disruption",
+                    "relevance_score": 0.6,
+                    "category": "utility",
+                    "type_line": "Land",
+                    "mana_cost": "",
+                    "image_uri": "https://example.com/wasteland.jpg",
+                },
+                {
+                    "card_name": "Monastery Swiftspear",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Low-cost creature for early board presence",
+                    "relevance_score": 0.5,
+                    "category": "creature_fill",
+                    "type_line": "Creature — Human Monk",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/swiftspear.jpg",
+                },
+            ],
+            "mana_curve_suggestions": [
+                {
+                    "card_name": "Monastery Swiftspear",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Low-cost creature",
+                    "relevance_score": 0.5,
+                    "category": "creature_fill",
+                    "type_line": "Creature — Human Monk",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/swiftspear.jpg",
+                },
+            ],
+            "color_balance_suggestions": [
+                {
+                    "card_name": "Lightning Bolt",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Format staple",
+                    "relevance_score": 0.8,
+                    "category": "staple",
+                    "type_line": "Instant",
+                    "mana_cost": "{R}",
+                    "image_uri": "https://example.com/bolt.jpg",
+                },
+            ],
+            "archetype_suggestions": [
+                {
+                    "card_name": "Wasteland",
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "reason": "Utility land",
+                    "relevance_score": 0.6,
+                    "category": "utility",
+                    "type_line": "Land",
+                    "mana_cost": "",
+                    "image_uri": "https://example.com/wasteland.jpg",
+                },
+            ],
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_suggestions",
+            new_callable=AsyncMock,
+        ) as mock_suggestions:
+            mock_suggestions.return_value = mock_response
+
+            response = client.get(f"/api/v1/decks/{deck_id}/suggestions")
+
+            assert response.status_code == 200
+            data = response.json()
+
+            # Check that categories are present
+            categories = {s["category"] for s in data["suggestions"]}
+            assert "staple" in categories
+            assert "utility" in categories
+            assert "creature_fill" in categories
+
+            # Check categorized lists
+            assert len(data["color_balance_suggestions"]) == 1
+            assert len(data["archetype_suggestions"]) == 1
+            assert len(data["mana_curve_suggestions"]) == 1
+
+    def test_get_suggestions_empty(self, client):
+        """Test deck suggestions when deck is complete."""
+        deck_id = uuid.uuid4()
+        mock_response = {
+            "deck_id": str(deck_id),
+            "deck_name": "Complete Deck",
+            "current_card_count": 60,
+            "suggestions": [],
+            "mana_curve_suggestions": [],
+            "color_balance_suggestions": [],
+            "archetype_suggestions": [],
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_suggestions",
+            new_callable=AsyncMock,
+        ) as mock_suggestions:
+            mock_suggestions.return_value = mock_response
+
+            response = client.get(f"/api/v1/decks/{deck_id}/suggestions")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["suggestions"] == []
+            assert data["deck_name"] == "Complete Deck"
+
+    # ========================================================================
+    # Error Handling Tests
+    # ========================================================================
+
+    def test_validate_deck_not_found(self, client):
+        """Test deck validation when deck doesn't exist."""
+        from bff_service.services.base_client import NotFoundError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.validate_deck",
+            new_callable=AsyncMock,
+        ) as mock_validate:
+            mock_validate.side_effect = NotFoundError(
+                "Deck not found", "library", 404
+            )
+
+            response = client.post(f"/api/v1/decks/{deck_id}/validate")
+
+            assert response.status_code == 404
+            data = response.json()
+            assert data["code"] == "DECK_NOT_FOUND"
+
+    def test_validate_deck_service_error(self, client):
+        """Test deck validation when library service is unavailable."""
+        from bff_service.services.base_client import InternalServiceError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.validate_deck",
+            new_callable=AsyncMock,
+        ) as mock_validate:
+            mock_validate.side_effect = InternalServiceError(
+                "Internal server error", "library", 500
+            )
+
+            response = client.post(f"/api/v1/decks/{deck_id}/validate")
+
+            assert response.status_code == 502
+            data = response.json()
+            assert data["code"] == "SERVICE_ERROR"
+
+    def test_analyze_deck_not_found(self, client):
+        """Test deck analysis when deck doesn't exist."""
+        from bff_service.services.base_client import NotFoundError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.analyze_deck",
+            new_callable=AsyncMock,
+        ) as mock_analyze:
+            mock_analyze.side_effect = NotFoundError(
+                "Deck not found", "library", 404
+            )
+
+            response = client.get(f"/api/v1/decks/{deck_id}/analyze")
+
+            assert response.status_code == 404
+            data = response.json()
+            assert data["code"] == "DECK_NOT_FOUND"
+
+    def test_analyze_deck_service_error(self, client):
+        """Test deck analysis when library service is unavailable."""
+        from bff_service.services.base_client import InternalServiceError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.analyze_deck",
+            new_callable=AsyncMock,
+        ) as mock_analyze:
+            mock_analyze.side_effect = InternalServiceError(
+                "Internal server error", "library", 500
+            )
+
+            response = client.get(f"/api/v1/decks/{deck_id}/analyze")
+
+            assert response.status_code == 502
+            data = response.json()
+            assert data["code"] == "SERVICE_ERROR"
+
+    def test_suggestions_deck_not_found(self, client):
+        """Test deck suggestions when deck doesn't exist."""
+        from bff_service.services.base_client import NotFoundError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_suggestions",
+            new_callable=AsyncMock,
+        ) as mock_suggestions:
+            mock_suggestions.side_effect = NotFoundError(
+                "Deck not found", "library", 404
+            )
+
+            response = client.get(f"/api/v1/decks/{deck_id}/suggestions")
+
+            assert response.status_code == 404
+            data = response.json()
+            assert data["code"] == "DECK_NOT_FOUND"
+
+    def test_suggestions_service_error(self, client):
+        """Test deck suggestions when library service is unavailable."""
+        from bff_service.services.base_client import InternalServiceError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_suggestions",
+            new_callable=AsyncMock,
+        ) as mock_suggestions:
+            mock_suggestions.side_effect = InternalServiceError(
+                "Internal server error", "library", 500
+            )
+
+            response = client.get(f"/api/v1/decks/{deck_id}/suggestions")
+
+            assert response.status_code == 502
+            data = response.json()
+            assert data["code"] == "SERVICE_ERROR"
