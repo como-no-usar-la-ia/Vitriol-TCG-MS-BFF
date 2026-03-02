@@ -121,6 +121,10 @@ class Settings(BaseServiceSettings):
         default_factory=lambda: os.environ.get("BFF_VECTOR_SERVICE_URL", "http://localhost:8006"),
         description="Vector Indexer service base URL",
     )
+    rules_service_url: str = Field(
+        default_factory=lambda: os.environ.get("BFF_RULES_SERVICE_URL", "http://localhost:8007"),
+        description="Rules service base URL",
+    )
 
     # Timeout for service calls - reads from BFF_SERVICE_TIMEOUT_SECONDS env var
     service_timeout_seconds: float = Field(

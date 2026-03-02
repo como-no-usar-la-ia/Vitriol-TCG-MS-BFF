@@ -33,6 +33,9 @@ from bff_service.services.catalog_client import CatalogServiceClient
 # Library Service Client
 from bff_service.services.library_client import LibraryServiceClient
 
+# Rules Service Client
+from bff_service.services.rules_client import RulesServiceClient
+
 __all__ = [
     # Auth Service
     "AuthService",
@@ -58,4 +61,5 @@ __all__ = [
     # Service Clients
     "CatalogServiceClient",
     "LibraryServiceClient",
+    "RulesServiceClient",
 ]
