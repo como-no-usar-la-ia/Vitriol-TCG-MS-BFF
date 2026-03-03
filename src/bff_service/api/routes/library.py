@@ -68,6 +68,7 @@ class AddLibraryItemRequest(BaseModel):
     condition: str = Field("near_mint", description="Card condition")
     language: str = Field("en", description="Card language")
     is_foil: bool = Field(False, description="Whether card is foil")
+    is_sideboard: bool = Field(False, description="Whether card is in sideboard (only relevant when deck_id is set)")
     location_id: str | None = Field(None, description="Optional location to place card in")
     deck_id: str | None = Field(None, description="Optional deck to place card in (mutually exclusive with location_id)")
 
@@ -79,6 +80,7 @@ class UpdateLibraryItemRequest(BaseModel):
     condition: str | None = None
     language: str | None = None
     is_foil: bool | None = None
+    is_sideboard: bool | None = None
     location_id: str | None = Field(None, description="New location (None to unlocate)")
     deck_id: str | None = Field(None, description="New deck (None to remove from deck)")
 
@@ -413,6 +415,7 @@ async def add_library_item(
             condition=item_data.condition,
             language=item_data.language,
             is_foil=item_data.is_foil,
+            is_sideboard=item_data.is_sideboard,
             location_id=item_data.location_id,
             deck_id=item_data.deck_id,
             tenant_id=user.tenant_id,
@@ -471,6 +474,7 @@ async def update_library_item(
             condition=item_data.condition,
             language=item_data.language,
             is_foil=item_data.is_foil,
+            is_sideboard=item_data.is_sideboard,
             location_id=item_data.location_id,
             deck_id=item_data.deck_id,
             tenant_id=user.tenant_id,

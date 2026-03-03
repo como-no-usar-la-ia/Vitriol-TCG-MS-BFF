@@ -154,6 +154,7 @@ class LibraryServiceClient(BaseServiceClient):
         condition: str = "near_mint",
         language: str = "en",
         is_foil: bool = False,
+        is_sideboard: bool = False,
         location_id: UUID | str | None = None,
         deck_id: UUID | str | None = None,
         tenant_id: UUID | str | None = None,
@@ -167,6 +168,7 @@ class LibraryServiceClient(BaseServiceClient):
             condition: Card condition (default: near_mint)
             language: Card language (default: en)
             is_foil: Whether card is foil
+            is_sideboard: Whether card is in sideboard (only relevant when deck_id is set)
             location_id: Optional location to place card in
             deck_id: Optional deck to place card in (mutually exclusive with location_id)
             tenant_id: Tenant ID for multi-tenancy
@@ -185,6 +187,7 @@ class LibraryServiceClient(BaseServiceClient):
             "condition": condition,
             "language": language,
             "is_foil": is_foil,
+            "is_sideboard": is_sideboard,
         }
 
         if location_id:
@@ -213,6 +216,7 @@ class LibraryServiceClient(BaseServiceClient):
         condition: str | None = None,
         language: str | None = None,
         is_foil: bool | None = None,
+        is_sideboard: bool | None = None,
         location_id: UUID | str | None | object = _UNSET,
         deck_id: UUID | str | None | object = _UNSET,
         tenant_id: UUID | str | None = None,
@@ -226,6 +230,7 @@ class LibraryServiceClient(BaseServiceClient):
             condition: New condition
             language: New language
             is_foil: New foil status
+            is_sideboard: New sideboard status
             location_id: New location (None to unlocate, omit to not change)
             deck_id: New deck (None to remove from deck, omit to not change)
             tenant_id: Tenant ID for multi-tenancy
@@ -249,6 +254,8 @@ class LibraryServiceClient(BaseServiceClient):
             json_data["language"] = language
         if is_foil is not None:
             json_data["is_foil"] = is_foil
+        if is_sideboard is not None:
+            json_data["is_sideboard"] = is_sideboard
         # location_id and deck_id can be explicitly set to null to clear them
         # Use sentinel to distinguish "not provided" from "explicitly None"
         if location_id is not _UNSET:
@@ -820,11 +827,11 @@ class LibraryServiceClient(BaseServiceClient):
     async def update_deck(
         self,
         deck_id: UUID | str,
-        name: str | None = None,
-        description: str | None = None,
-        location_id: UUID | str | None = None,
-        format_id: UUID | str | None = None,
-        is_archived: bool | None = None,
+        name: str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
+        description: str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
+        location_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
+        format_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
+        is_archived: bool | None | type(Ellipsis) = ...,  # type: ignore[assignment]
         commander_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
@@ -833,11 +840,11 @@ class LibraryServiceClient(BaseServiceClient):
 
         Args:
             deck_id: Deck UUID
-            name: New name
-            description: New description
-            location_id: New location (None to unset)
-            format_id: New format
-            is_archived: Archive/unarchive
+            name: New name (None to unset, Ellipsis to not change)
+            description: New description (None to unset, Ellipsis to not change)
+            location_id: New location (None to unset, Ellipsis to not change)
+            format_id: New format (None to unset, Ellipsis to not change)
+            is_archived: Archive/unarchive (Ellipsis to not change)
             commander_id: Commander card ID (None to unset, Ellipsis to not change)
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
@@ -852,15 +859,15 @@ class LibraryServiceClient(BaseServiceClient):
         """
         json_data: dict[str, Any] = {}
 
-        if name is not None:
+        if name is not ... and name is not None:
             json_data["name"] = name
-        if description is not None:
+        if description is not ...:
             json_data["description"] = description
-        if location_id is not None:
-            json_data["location_id"] = str(location_id)
-        if format_id is not None:
-            json_data["format_id"] = str(format_id)
-        if is_archived is not None:
+        if location_id is not ...:
+            json_data["location_id"] = str(location_id) if location_id is not None else None
+        if format_id is not ...:
+            json_data["format_id"] = str(format_id) if format_id is not None else None
+        if is_archived is not ... and is_archived is not None:
             json_data["is_archived"] = is_archived
         if commander_id is not ...:
             json_data["commander_id"] = str(commander_id) if commander_id is not None else None
