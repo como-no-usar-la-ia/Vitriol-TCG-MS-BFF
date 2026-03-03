@@ -202,15 +202,19 @@ async def update_deck(
     """
     client = LibraryServiceClient()
 
+    # Only include fields that were explicitly set in the request
+    # This distinguishes "not sent" from "sent as null"
+    provided = request_data.model_dump(exclude_unset=True)
+
     try:
         return await client.update_deck(
             deck_id=deck_id,
-            name=request_data.name,
-            description=request_data.description,
-            location_id=request_data.location_id,
-            format_id=request_data.format_id,
-            is_archived=request_data.is_archived,
-            commander_id=request_data.commander_id,
+            name=provided.get("name", ...),
+            description=provided.get("description", ...),
+            location_id=provided.get("location_id", ...),
+            format_id=provided.get("format_id", ...),
+            is_archived=provided.get("is_archived", ...),
+            commander_id=provided.get("commander_id", ...),
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
