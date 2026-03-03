@@ -825,6 +825,7 @@ class LibraryServiceClient(BaseServiceClient):
         location_id: UUID | str | None = None,
         format_id: UUID | str | None = None,
         is_archived: bool | None = None,
+        commander_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -837,6 +838,7 @@ class LibraryServiceClient(BaseServiceClient):
             location_id: New location (None to unset)
             format_id: New format
             is_archived: Archive/unarchive
+            commander_id: Commander card ID (None to unset, Ellipsis to not change)
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
 
@@ -860,6 +862,8 @@ class LibraryServiceClient(BaseServiceClient):
             json_data["format_id"] = str(format_id)
         if is_archived is not None:
             json_data["is_archived"] = is_archived
+        if commander_id is not ...:
+            json_data["commander_id"] = str(commander_id) if commander_id is not None else None
 
         logger.info(
             "Updating deck",

@@ -48,6 +48,7 @@ class DeckUpdateRequest(BaseModel):
     location_id: UUID | None = Field(None, description="Location where deck is stored")
     format_id: UUID | None = Field(None, description="Format UUID")
     is_archived: bool | None = Field(None, description="Archive/unarchive deck")
+    commander_id: UUID | None = Field(None, description="Commander card ID (for Commander format)")
 
 
 # ================================================================================
@@ -209,6 +210,7 @@ async def update_deck(
             location_id=request_data.location_id,
             format_id=request_data.format_id,
             is_archived=request_data.is_archived,
+            commander_id=request_data.commander_id,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
