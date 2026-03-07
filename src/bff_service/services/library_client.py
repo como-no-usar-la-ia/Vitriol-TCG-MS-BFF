@@ -990,6 +990,33 @@ class LibraryServiceClient(BaseServiceClient):
         )
         return result.get("catalog_item_ids", [])
 
+    async def batch_add_items(
+        self,
+        library_id: str,
+        items: list[dict[str, Any]],
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Add multiple items to the library in one request.
+
+        Args:
+            library_id: Library ID (unused by the service — context comes from auth headers)
+            items: List of item dicts (catalog_card_id, quantity, condition, language, etc.)
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            BatchAddItemResult: {"created": N, "skipped": N, "errors": [...]}
+        """
+        logger.info("Batch adding items", count=len(items))
+
+        return await self.post(
+            "/library/items/batch",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data={"items": items},
+        )
+
     async def get_items_by_canonical_names(
         self,
         canonical_names: list[str],

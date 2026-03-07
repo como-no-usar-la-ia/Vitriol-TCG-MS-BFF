@@ -70,6 +70,9 @@ dependencies = [
 
     # Fuzzy string matching (for OCR validation)
     "thefuzz>=0.22.0",
+
+    # XLSX parsing (for collection import)
+    "openpyxl>=3.1.0",
 ]
 
 [project.optional-dependencies]

@@ -4,20 +4,26 @@ Proxies requests to the Library Service while propagating
 tenant/user context from JWT authentication.
 """
 
-from typing import Annotated
+import asyncio
+import csv
+import io
+from typing import Annotated, Any
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from uuid import UUID
 
 from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
 from bff_service.observability.logging_config import log_workflow_event
 from bff_service.api.streaming import stream_ndjson, stream_sse
+from bff_service.api.websocket.manager import get_connection_manager
 from bff_service.config import get_settings
+from bff_service.services import import_service
 from bff_service.services.library_client import LibraryServiceClient
+from bff_service.services.search_client import SearchServiceClient
 
 logger = get_logger(__name__)
 
@@ -908,6 +914,243 @@ async def library_health() -> dict:
         return await client.health_check()
     finally:
         await client.close()
+
+
+# ================================================================================
+# Import Preview — Chunk 2
+# ================================================================================
+
+# Alias maps for auto-detecting column roles
+_COLUMN_ALIASES: dict[str, list[str]] = {
+    "name": ["name", "card name", "card_name", "nombre", "carta"],
+    "quantity": ["quantity", "qty", "count", "cantidad", "copies"],
+    "condition": ["condition", "cond", "condicion", "condición", "estado"],
+    "language": ["language", "lang", "idioma", "langue"],
+    "foil": ["foil", "is_foil", "es_foil"],
+    "set": ["set", "set_code", "edition", "expansion", "set code"],
+}
+
+MAX_IMPORT_ROWS = 1000
+
+
+def _detect_column_mapping(columns: list[str]) -> dict[str, str | None]:
+    """Auto-detect which CSV column maps to which import field."""
+    mapping: dict[str, str | None] = {field: None for field in _COLUMN_ALIASES}
+    normalized = {col.strip().lower(): col for col in columns}
+
+    for field, aliases in _COLUMN_ALIASES.items():
+        for alias in aliases:
+            if alias in normalized:
+                mapping[field] = normalized[alias]
+                break
+
+    return mapping
+
+
+def _parse_csv(content: bytes) -> tuple[list[str], list[dict[str, Any]]]:
+    """Parse CSV bytes into (columns, rows)."""
+    text = content.decode("utf-8-sig", errors="replace")
+    reader = csv.DictReader(io.StringIO(text))
+    columns = list(reader.fieldnames or [])
+    rows = [dict(row) for row in reader]
+    return columns, rows
+
+
+def _parse_xlsx(content: bytes) -> tuple[list[str], list[dict[str, Any]]]:
+    """Parse XLSX bytes into (columns, rows)."""
+    try:
+        import openpyxl  # noqa: PLC0415
+    except ImportError as exc:
+        raise HTTPException(status_code=422, detail="openpyxl no está instalado") from exc
+
+    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    ws = wb.active
+    if ws is None:
+        return [], []
+
+    rows_iter = ws.iter_rows(values_only=True)
+    header_row = next(rows_iter, None)
+    if header_row is None:
+        return [], []
+
+    columns = [str(cell) if cell is not None else "" for cell in header_row]
+    rows: list[dict[str, Any]] = []
+    for row in rows_iter:
+        rows.append({columns[i]: (cell if cell is not None else "") for i, cell in enumerate(row)})
+
+    return columns, rows
+
+
+class ImportPreviewResponse(BaseModel):
+    """Response schema for import file preview."""
+
+    columns: list[str]
+    detected_mapping: dict[str, str | None]
+    sample_rows: list[dict[str, Any]]
+    total_rows: int
+
+
+@router.post(
+    "/library/import/preview",
+    response_model=ImportPreviewResponse,
+    tags=["Library"],
+    summary="Preview import file columns and sample data",
+)
+async def import_preview(
+    user: AuthCurrentUser,
+    file: UploadFile = File(...),
+) -> ImportPreviewResponse:
+    """Parse a CSV or XLSX file and return column metadata + sample rows.
+
+    Detects column roles automatically and returns the first 5 rows as preview.
+    Maximum supported file size: 1000 data rows.
+    """
+    content = await file.read()
+    filename = (file.filename or "").lower()
+
+    if filename.endswith(".xlsx"):
+        columns, rows = _parse_xlsx(content)
+    else:
+        # Default to CSV for .csv or unknown extensions
+        columns, rows = _parse_csv(content)
+
+    if len(rows) > MAX_IMPORT_ROWS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"El archivo tiene {len(rows)} filas, máximo permitido: {MAX_IMPORT_ROWS}",
+        )
+
+    detected_mapping = _detect_column_mapping(columns)
+    sample_rows = rows[:5]
+
+    return ImportPreviewResponse(
+        columns=columns,
+        detected_mapping=detected_mapping,
+        sample_rows=sample_rows,
+        total_rows=len(rows),
+    )
+
+
+# ================================================================================
+# Import Start / Status — Chunk 3
+# ================================================================================
+
+
+class ImportStartRequest(BaseModel):
+    """Request para iniciar una importación en background."""
+
+    rows: list[dict[str, Any]] = Field(..., min_length=1)
+    column_mapping: dict[str, str | None]
+    location_id: str | None = None
+    deck_id: str | None = None
+
+    @property
+    def name_column(self) -> str | None:
+        return self.column_mapping.get("name")
+
+    def model_post_init(self, __context: Any) -> None:
+        if not self.column_mapping.get("name"):
+            raise ValueError("column_mapping debe incluir la clave 'name' para identificar la columna del nombre")
+
+
+class ImportStartResponse(BaseModel):
+    """Respuesta al iniciar una importación."""
+
+    job_id: str
+    status: str
+    total: int
+
+
+class ImportJobStatusResponse(BaseModel):
+    """Estado de un trabajo de importación."""
+
+    job_id: str
+    status: str
+    total: int
+    processed: int
+    created: int
+    skipped: int
+    errors: list[dict[str, Any]]
+
+
+@router.post(
+    "/library/import/start",
+    response_model=ImportStartResponse,
+    status_code=202,
+    tags=["Library"],
+    summary="Iniciar importación de colección en background",
+)
+async def import_start(
+    request_data: ImportStartRequest,
+    user: AuthCurrentUser,
+) -> ImportStartResponse:
+    """Inicia el procesamiento background de las filas de un archivo importado.
+
+    Retorna inmediatamente con un job_id. El progreso se emite via WebSocket
+    con mensajes tipo "import_progress".
+    """
+    job_id = str(uuid4())
+    user_id_str = str(user.user_id)
+    tenant_id_str = str(user.tenant_id)
+
+    job = import_service.ImportJob(
+        job_id=job_id,
+        user_id=user_id_str,
+        status="pending",
+        total=len(request_data.rows),
+    )
+    import_service._import_jobs[job_id] = job
+
+    connection_manager = get_connection_manager()
+    library_client = LibraryServiceClient()
+    search_client = SearchServiceClient()
+
+    asyncio.create_task(
+        import_service.start_import(
+            job_id=job_id,
+            user_id=user_id_str,
+            tenant_id=tenant_id_str,
+            library_id=user_id_str,  # library es por usuario, el cliente usa auth headers
+            rows=request_data.rows,
+            column_mapping=request_data.column_mapping,
+            location_id=request_data.location_id,
+            deck_id=request_data.deck_id,
+            connection_manager=connection_manager,
+            search_client=search_client,
+            library_client=library_client,
+        )
+    )
+
+    return ImportStartResponse(job_id=job_id, status="pending", total=len(request_data.rows))
+
+
+@router.get(
+    "/library/import/{job_id}/status",
+    response_model=ImportJobStatusResponse,
+    tags=["Library"],
+    summary="Consultar estado de una importación",
+)
+async def import_status(
+    job_id: str,
+    user: AuthCurrentUser,
+) -> ImportJobStatusResponse:
+    """Retorna el estado actual de un job de importación.
+
+    Solo el usuario propietario puede consultar su propio job.
+    """
+    job = import_service.get_job(job_id, str(user.user_id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job no encontrado")
+
+    return ImportJobStatusResponse(
+        job_id=job.job_id,
+        status=job.status,
+        total=job.total,
+        processed=job.processed,
+        created=job.created,
+        skipped=job.skipped,
+        errors=job.errors,
+    )
 
 
 __all__ = ["router"]
