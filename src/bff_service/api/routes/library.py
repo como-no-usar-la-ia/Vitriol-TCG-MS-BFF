@@ -83,6 +83,7 @@ class UpdateLibraryItemRequest(BaseModel):
     is_sideboard: bool | None = None
     location_id: str | None = Field(None, description="New location (None to unlocate)")
     deck_id: str | None = Field(None, description="New deck (None to remove from deck)")
+    catalog_card_id: str | None = Field(None, description="Change edition (UUID of same card in catalog)")
 
 
 class CreateLocationRequest(BaseModel):
@@ -477,6 +478,7 @@ async def update_library_item(
             is_sideboard=item_data.is_sideboard,
             location_id=item_data.location_id,
             deck_id=item_data.deck_id,
+            catalog_card_id=item_data.catalog_card_id,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )

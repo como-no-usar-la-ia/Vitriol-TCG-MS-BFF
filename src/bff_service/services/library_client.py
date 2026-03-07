@@ -219,6 +219,7 @@ class LibraryServiceClient(BaseServiceClient):
         is_sideboard: bool | None = None,
         location_id: UUID | str | None | object = _UNSET,
         deck_id: UUID | str | None | object = _UNSET,
+        catalog_card_id: str | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -256,6 +257,8 @@ class LibraryServiceClient(BaseServiceClient):
             json_data["is_foil"] = is_foil
         if is_sideboard is not None:
             json_data["is_sideboard"] = is_sideboard
+        if catalog_card_id is not None:
+            json_data["catalog_item_id"] = catalog_card_id
         # location_id and deck_id can be explicitly set to null to clear them
         # Use sentinel to distinguish "not provided" from "explicitly None"
         if location_id is not _UNSET:
