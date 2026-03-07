@@ -4,7 +4,7 @@ Provides HTTP client for communicating with the Vector Indexer Service.
 Handles semantic search using embeddings.
 """
 
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from structlog import get_logger
@@ -43,6 +43,7 @@ class VectorServiceClient(BaseServiceClient):
         max_cmc: float | None = None,
         set_code: str | None = None,
         rarity: str | None = None,
+        legal_in: list[str] | None = None,
     ) -> dict[str, Any]:
         """Semantic search on card catalog using embeddings.
 
@@ -82,11 +83,13 @@ class VectorServiceClient(BaseServiceClient):
             json_data["set_code"] = set_code
         if rarity:
             json_data["rarity"] = rarity
+        if legal_in:
+            json_data["legal_in"] = legal_in
 
-        return await self.post(
+        return cast(dict[str, Any], await self.post(
             "/vector/search",
             json_data=json_data,
-        )
+        ))
 
     async def semantic_search_in_collection(
         self,
@@ -117,7 +120,7 @@ class VectorServiceClient(BaseServiceClient):
         if game_id is not None:
             json_data["game_id"] = str(game_id)
 
-        return await self.post(
+        return cast(dict[str, Any], await self.post(
             "/vector/search-collection",
             json_data=json_data,
-        )
+        ))

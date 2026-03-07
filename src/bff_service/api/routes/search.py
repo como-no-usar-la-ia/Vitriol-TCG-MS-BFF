@@ -5,7 +5,7 @@ tenant/user context from JWT authentication.
 """
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Query, Request
@@ -61,7 +61,7 @@ class SuggestRequest(BaseModel):
 class SearchResponse(BaseModel):
     """Response schema for catalog search."""
 
-    items: list[dict] = Field(default_factory=list)
+    items: list[dict[str, Any]] = Field(default_factory=list)
     total: int = 0
     page: int = 1
     limit: int = 50
@@ -72,14 +72,14 @@ class SearchResponse(BaseModel):
 class SuggestResponse(BaseModel):
     """Response schema for autocomplete suggestions."""
 
-    items: list[dict] = Field(default_factory=list)
+    items: list[dict[str, Any]] = Field(default_factory=list)
     query: str = ""
 
 
 class MetadataResponse(BaseModel):
     """Response schema for metadata endpoints."""
 
-    items: list[dict] | list[str] = Field(default_factory=list)
+    items: list[dict[str, Any]] | list[str] = Field(default_factory=list)
 
 
 class HybridSearchRequest(BaseModel):
@@ -124,8 +124,8 @@ class HybridSearchResponse(BaseModel):
     semantic_query: str = ""  # Query limpia después de extraer filtros
     results: list[HybridSearchResult] = Field(default_factory=list)
     total: int = 0
-    metadata: dict = Field(default_factory=dict)
-    parsed_filters: dict = Field(default_factory=dict)  # Filtros extraídos del query
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    parsed_filters: dict[str, Any] = Field(default_factory=dict)  # Filtros extraídos del query
 
 
 # ================================================================================
@@ -142,7 +142,7 @@ class HybridSearchResponse(BaseModel):
 async def search(
     request_data: SearchRequest,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Search catalog cards with filters.
 
     Uses fuzzy text search on name and type_line.
@@ -206,7 +206,7 @@ async def search_get(
     max_price: float | None = Query(None, ge=0, description="Maximum price USD"),
     card_type: str | None = Query(None, description="Filter by card type"),
     is_foil: bool = Query(False, description="Only foil cards"),
-) -> dict:
+) -> dict[str, Any]:
     """Search catalog cards via GET (for URL sharing).
 
     All parameters from POST /search are available as query parameters.
@@ -274,7 +274,7 @@ async def search_get(
 async def suggest(
     request_data: SuggestRequest,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Get autocomplete suggestions for card names.
 
     Returns top matching cards with basic info for dropdowns.
@@ -313,7 +313,7 @@ async def suggest(
 async def get_item(
     item_id: str,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Get a specific catalog item by ID.
 
     Args:
@@ -357,7 +357,7 @@ async def get_item(
 async def get_sets(
     user: AuthCurrentUser,
     game_id: UUID | None = Query(None, description="Filter by game ID"),
-) -> dict:
+) -> dict[str, Any]:
     """Get all available card sets with card counts.
 
     Args:
@@ -390,7 +390,7 @@ async def get_sets(
 async def get_rarities(
     user: AuthCurrentUser,
     game_id: UUID | None = Query(None, description="Filter by game ID"),
-) -> dict:
+) -> dict[str, Any]:
     """Get all available rarity values.
 
     Args:
@@ -423,7 +423,7 @@ async def get_rarities(
 async def get_types(
     user: AuthCurrentUser,
     game_id: UUID | None = Query(None, description="Filter by game ID"),
-) -> dict:
+) -> dict[str, Any]:
     """Get all available card types (Creature, Instant, etc.).
 
     Args:
@@ -458,7 +458,7 @@ async def search_unique_names(
     q: str = Query(..., min_length=1, max_length=200, description="Search query"),
     limit: int = Query(20, ge=1, le=50, description="Maximum results"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
-) -> dict:
+) -> dict[str, Any]:
     """Search for unique card names (no duplicates).
 
     Returns card names grouped by canonical_name with:
@@ -505,7 +505,7 @@ async def get_card_versions(
     user: AuthCurrentUser,
     name: str = Query(..., min_length=1, max_length=300, description="Exact card name"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
-) -> dict:
+) -> dict[str, Any]:
     """Get all versions/prints of a specific card.
 
     Returns all cards matching the exact name, ordered by release date.
@@ -546,7 +546,7 @@ async def find_by_set_and_number(
     set_code: str = Query(..., min_length=1, max_length=20, description="Set code (e.g., 'ONE', 'BRO')"),
     collector_number: str = Query(..., min_length=1, max_length=10, description="Collector number (e.g., '123')"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Find a specific card by set code and collector number.
 
     This is the most precise way to identify a card, as the combination
@@ -586,7 +586,7 @@ async def find_by_set_and_number(
     tags=["Search"],
     summary="Search service health check",
 )
-async def search_health() -> dict:
+async def search_health() -> dict[str, Any]:
     """Check Search Service health.
 
     Returns:
@@ -614,7 +614,7 @@ async def search_semantic_global(
     limit: int = Query(20, ge=1, le=100, description="Maximum results"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
     min_similarity: float = Query(0.5, ge=0.0, le=1.0, description="Minimum similarity threshold"),
-) -> dict:
+) -> dict[str, Any]:
     """Semantic search on the full card catalog using vector embeddings.
 
     Args:
@@ -683,7 +683,7 @@ async def search_semantic_global(
 async def search_hybrid(
     request_data: HybridSearchRequest,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Hybrid search combining full-text and semantic search with score fusion.
 
     Executes both searches in parallel, normalizes scores, and combines them
@@ -710,7 +710,7 @@ async def search_hybrid(
 
     # 2. Merge extracted filters with explicit filters from request
     # Explicit filters take precedence over parsed filters
-    effective_filters: dict = {}
+    effective_filters: dict[str, Any] = {}
 
     # Colors
     if request_data.colors:
@@ -749,6 +749,10 @@ async def search_hybrid(
 
     # Use semantic query for embedding search (cleaner, without filter words)
     semantic_query = parsed.semantic_query if parsed.semantic_query else request_data.query
+    # Append keywords to semantic query for better embedding match
+    if effective_filters.get("keywords"):
+        keyword_str = " ".join(effective_filters["keywords"])
+        semantic_query = f"{semantic_query} {keyword_str}".strip()
     # Use original query for full-text search (better for exact name matching)
     fulltext_query = request_data.query
 
@@ -793,6 +797,7 @@ async def search_hybrid(
             card_type=effective_filters.get("card_type"),
             min_cmc=effective_filters.get("min_cmc"),
             max_cmc=effective_filters.get("max_cmc"),
+            legal_in=[effective_filters["format"]] if effective_filters.get("format") else None,
         )
 
         try:
@@ -811,7 +816,7 @@ async def search_hybrid(
 
         # Build maps by canonical_name for deduplication
         # Full-text: assign score based on position (earlier = higher)
-        fulltext_map: dict[str, dict] = {}
+        fulltext_map: dict[str, dict[str, Any]] = {}
         total_ft = len(fulltext_items)
 
         for idx, item in enumerate(fulltext_items):
@@ -829,7 +834,7 @@ async def search_hybrid(
             }
 
         # Semantic: similarity is already 0-1
-        semantic_map: dict[str, dict] = {}
+        semantic_map: dict[str, dict[str, Any]] = {}
         for item in semantic_items:
             canonical = item.get("canonical_name")
             if not canonical:
@@ -940,7 +945,7 @@ async def search_hybrid(
 
 def _apply_filter_boost(
     results: dict[str, HybridSearchResult],
-    filters: dict,
+    filters: dict[str, Any],
 ) -> dict[str, HybridSearchResult]:
     """Apply score boost to results that match all filters.
 
@@ -994,7 +999,7 @@ async def search_hybrid_get(
     min_cmc: float | None = Query(None, ge=0, le=20, description="Minimum CMC"),
     max_cmc: float | None = Query(None, ge=0, le=20, description="Maximum CMC"),
     format_name: str | None = Query(None, description="Filter by format"),
-) -> dict:
+) -> dict[str, Any]:
     """Hybrid search via GET for URL sharing.
 
     All parameters from POST /search/hybrid are available as query parameters.
@@ -1050,7 +1055,7 @@ async def search_my_collection(
     limit: int = Query(20, ge=1, le=100, description="Maximum results"),
     game_id: UUID | None = Query(None, description="Filter by game ID"),
     min_similarity: float = Query(0.5, ge=0.0, le=1.0, description="Minimum similarity threshold"),
-) -> dict:
+) -> dict[str, Any]:
     """Semantic search within the user's personal collection.
 
     Uses vector embeddings to find cards matching the natural language query,
@@ -1126,7 +1131,7 @@ async def search_my_collection(
         user_items = library_response.get("items", [])
 
         # 4. Group user items by canonical_name
-        user_cards_map: dict[str, list[dict]] = {}
+        user_cards_map: dict[str, list[dict[str, Any]]] = {}
         for item in user_items:
             canonical = item["canonical_name"]
             if canonical not in user_cards_map:
