@@ -347,6 +347,7 @@ class RateLimitMiddleware:
         self._skip_paths = set(skip_paths or [])
         self._use_memory = use_memory or os.environ.get("TESTING", "false").lower() == "true"
         self._cleanup_interval = cleanup_interval if cleanup_interval is not None else settings.rate_limit_cleanup_interval
+        self._trusted_proxy_cidrs = settings.trusted_proxy_cidrs
 
         # Skip health and docs endpoints by default
         self._skip_paths.update({"/health", "/docs", "/redoc", "/openapi.json"})
@@ -513,31 +514,25 @@ class RateLimitMiddleware:
     def _get_client_ip_from_scope(self, scope: Scope) -> str:
         """Get client IP address from ASGI scope.
 
+        Solo confía en X-Forwarded-For si la conexión directa viene de un proxy confiable.
+
         Args:
             scope: ASGI scope
 
         Returns:
             Client IP address
         """
-        # Check headers for forwarded IPs
+        from bff_service.security.trusted_ip import get_trusted_client_ip
+
         headers_dict = {k.decode(): v.decode() for k, v in scope.get("headers", [])}
-
-        # Check X-Forwarded-For header (for proxied requests)
-        forwarded = headers_dict.get("x-forwarded-for")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-
-        # Check X-Real-IP header
-        real_ip = headers_dict.get("x-real-ip")
-        if real_ip:
-            return real_ip
-
-        # Fall back to client from scope
         client = scope.get("client")
-        if client:
-            return client[0]
-
-        return "unknown"
+        direct_ip = client[0] if client else "unknown"
+        return get_trusted_client_ip(
+            direct_ip=direct_ip,
+            forwarded_for=headers_dict.get("x-forwarded-for"),
+            real_ip=headers_dict.get("x-real-ip"),
+            trusted_cidrs=self._trusted_proxy_cidrs,
+        )
 
     async def dispatch(self, request: Request, call_next) -> Response:
         """Process request with rate limiting.
@@ -648,7 +643,7 @@ class RateLimitMiddleware:
     def _get_client_ip(self, request: Request) -> str:
         """Get client IP address from request.
 
-        Checks X-Forwarded-For header for proxied requests.
+        Solo confía en X-Forwarded-For si la conexión directa viene de un proxy confiable.
 
         Args:
             request: Incoming request
@@ -656,22 +651,15 @@ class RateLimitMiddleware:
         Returns:
             Client IP address
         """
-        # Check X-Forwarded-For header (for proxied requests)
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            # Take first IP in list
-            return forwarded.split(",")[0].strip()
+        from bff_service.security.trusted_ip import get_trusted_client_ip
 
-        # Check X-Real-IP header
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip:
-            return real_ip
-
-        # Fall back to direct client address
-        if request.client:
-            return request.client.host
-
-        return "unknown"
+        direct_ip = request.client.host if request.client else "unknown"
+        return get_trusted_client_ip(
+            direct_ip=direct_ip,
+            forwarded_for=request.headers.get("X-Forwarded-For"),
+            real_ip=request.headers.get("X-Real-IP"),
+            trusted_cidrs=self._trusted_proxy_cidrs,
+        )
 
     def _build_rate_limit_headers(
         self,

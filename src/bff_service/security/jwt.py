@@ -1,6 +1,7 @@
 """JWT token creation and validation service."""
 
 import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -98,7 +99,7 @@ class JWTService:
             "role": role,
             "exp": int(exp.timestamp()),
             "iat": int(now.timestamp()),
-            "jti": hashlib.sha256(f"{user_id}:{now.timestamp()}".encode()).hexdigest()[:16],
+            "jti": secrets.token_hex(16),
             "type": "access",
         }
 
@@ -137,7 +138,7 @@ class JWTService:
             "role": role,
             "exp": int(exp.timestamp()),
             "iat": int(now.timestamp()),
-            "jti": hashlib.sha256(f"{user_id}:{now.timestamp()}".encode()).hexdigest()[:16],
+            "jti": secrets.token_hex(16),
             "type": "refresh",
         }
 

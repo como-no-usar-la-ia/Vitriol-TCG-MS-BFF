@@ -469,7 +469,7 @@ class AuthService:
         user.updated_at = datetime.now(UTC)
 
         # Revoke all existing refresh tokens for security
-        await self._session.execute(
+        result = await self._session.execute(
             select(AuthRefreshToken).where(
                 and_(
                     AuthRefreshToken.user_id == user_id,
@@ -477,35 +477,6 @@ class AuthService:
                 )
             )
         )
-        # Update all tokens to revoked
-        await self._session.execute(
-            select(AuthRefreshToken).where(
-                and_(
-                    AuthRefreshToken.user_id == user_id,
-                    AuthRefreshToken.is_revoked == False,
-                )
-            )
-        )
-        # Use update statement
-        await self._session.execute(
-            select(AuthRefreshToken).where(
-                and_(
-                    AuthRefreshToken.user_id == user_id,
-                    AuthRefreshToken.is_revoked == False,
-                )
-            )
-        )
-        # Actually revoke all tokens
-        stmt = (
-            select(AuthRefreshToken)
-            .where(
-                and_(
-                    AuthRefreshToken.user_id == user_id,
-                    AuthRefreshToken.is_revoked == False,
-                )
-            )
-        )
-        result = await self._session.execute(stmt)
         tokens = result.scalars().all()
         for token in tokens:
             token.is_revoked = True

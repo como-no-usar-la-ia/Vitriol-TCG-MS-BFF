@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 class OCRRequest(BaseModel):
     """Request schema for OCR text extraction."""
 
-    image: Annotated[str, Field(..., description="Base64 encoded image (data URL format)")]
+    image: Annotated[str, Field(..., max_length=20_971_520, description="Base64 encoded image (data URL format)")]
     region: Literal["top", "full", "auto"] = Field(
         "top",
         description="Region of card to focus on (top=name, full=entire card, auto=detect)",

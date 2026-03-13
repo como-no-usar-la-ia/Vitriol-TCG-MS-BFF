@@ -8,9 +8,12 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
+from structlog import get_logger
 
 from bff_service import __version__
 from bff_service.config import get_settings
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -123,16 +126,18 @@ async def _check_service(
             error="timeout",
         )
     except httpx.ConnectError as e:
+        logger.warning("Service connection failed", service=service_name, error=str(e))
         return ServiceHealth(
             name=service_name,
             status="unhealthy",
-            error=f"connection refused: {e}",
+            error="connection failed",
         )
     except Exception as e:
+        logger.error("Service health check failed", service=service_name, error=str(e))
         return ServiceHealth(
             name=service_name,
             status="unhealthy",
-            error=str(e),
+            error="health check failed",
         )
 
 
@@ -184,10 +189,11 @@ async def _check_redis(redis_url: str, timeout: float = 2.0) -> ServiceHealth:
             error="redis package not installed",
         )
     except Exception as e:
+        logger.error("Redis health check failed", error=str(e))
         return ServiceHealth(
             name="redis",
             status="unhealthy",
-            error=str(e),
+            error="health check failed",
         )
 
 

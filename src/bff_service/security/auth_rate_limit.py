@@ -126,6 +126,10 @@ class AuthRateLimiter:
     - Per-email limits (prevents targeted attacks)
     - Graduated backoff (longer delays with more failures)
     - Temporary account lockout after threshold
+
+    LIMITACIÓN: El estado se mantiene en memoria del proceso. En despliegues multi-worker
+    (múltiples instancias de uvicorn) cada worker tiene su propio contador, lo que reduce
+    la efectividad del rate limiting. TODO: migrar a Redis para soporte multi-worker.
     """
 
     def __init__(
@@ -328,27 +332,25 @@ class AuthRateLimiter:
     def _get_client_ip(self, request: Request) -> str:
         """Get client IP address from request.
 
+        Solo confía en X-Forwarded-For si la conexión directa viene de un proxy confiable.
+
         Args:
             request: FastAPI request
 
         Returns:
             Client IP address
         """
-        # Check X-Forwarded-For header (for proxied requests)
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
+        from bff_service.config import get_settings
+        from bff_service.security.trusted_ip import get_trusted_client_ip
 
-        # Check X-Real-IP header
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip:
-            return real_ip
-
-        # Fall back to direct client address
-        if request.client:
-            return request.client.host
-
-        return "unknown"
+        settings = get_settings()
+        direct_ip = request.client.host if request.client else "unknown"
+        return get_trusted_client_ip(
+            direct_ip=direct_ip,
+            forwarded_for=request.headers.get("X-Forwarded-For"),
+            real_ip=request.headers.get("X-Real-IP"),
+            trusted_cidrs=settings.trusted_proxy_cidrs,
+        )
 
     def get_remaining_attempts(
         self,

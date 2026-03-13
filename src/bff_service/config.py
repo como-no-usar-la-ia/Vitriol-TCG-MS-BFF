@@ -72,7 +72,9 @@ class Settings(BaseServiceSettings):
     )
     cors_allow_credentials: bool = True
     cors_allow_methods: list[str] = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]
-    cors_allow_headers: list[str] = ["*"]
+    cors_allow_headers: list[str] = [
+        "Authorization", "Content-Type", "X-Requested-With", "ngrok-skip-browser-warning"
+    ]
 
     # JWT Configuration - reads from BFF_JWT_* env vars
     jwt_secret_key: str = Field(
@@ -134,10 +136,7 @@ class Settings(BaseServiceSettings):
 
     # Rate Limiting - reads from BFF_RATE_LIMIT_* env vars
     rate_limit_enabled: bool = Field(
-        default_factory=lambda: os.environ.get(
-            "BFF_RATE_LIMIT_ENABLED",
-            str(os.environ.get("ENVIRONMENT", "development") != "development").lower()
-        ) == "true",
+        default_factory=lambda: os.environ.get("BFF_RATE_LIMIT_ENABLED", "true").lower() == "true",
         description="Enable rate limiting middleware",
     )
     rate_limit_redis_url: str = Field(
@@ -248,6 +247,16 @@ class Settings(BaseServiceSettings):
         description="X-Frame-Options header value (DENY, SAMEORIGIN, ALLOW-FROM)",
     )
 
+    # Trusted proxy CIDRs - reads from BFF_TRUSTED_PROXY_IPS env var
+    trusted_proxy_cidrs: list[str] = Field(
+        default_factory=lambda: [
+            c.strip() for c in os.environ.get(
+                "BFF_TRUSTED_PROXY_IPS", "127.0.0.1,172.0.0.0/8,192.0.2.1/8"
+            ).split(",")
+        ],
+        description="CIDRs de proxies confiables para X-Forwarded-For",
+    )
+
     # IP Blocking - reads from BFF_IP_BLOCK_* env vars
     ip_block_threshold: int = Field(
         default_factory=lambda: int(os.environ.get("BFF_IP_BLOCK_THRESHOLD", "5")),
@@ -352,6 +361,26 @@ class Settings(BaseServiceSettings):
                 stacklevel=2,
             )
 
+        return v
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, v: str) -> str:
+        """Verifica que no se usen credenciales de desarrollo en producción."""
+        if os.environ.get("ENVIRONMENT") == "production" and "__REDACTADO_CLAVE_EN_DATABASE_URL__" in v:
+            raise ValueError(
+                "database_url contiene credenciales de desarrollo en ENVIRONMENT=production"
+            )
+        return v
+
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validate_jwt_algorithm(cls, v: str) -> str:
+        """Valida que el algoritmo JWT sea uno de los HMAC permitidos."""
+        if v not in {"HS256", "HS384", "HS512"}:
+            raise ValueError(
+                f"jwt_algorithm debe ser HS256/HS384/HS512, recibido: {v!r}"
+            )
         return v
 
     def get_nats_client_id(self) -> str:

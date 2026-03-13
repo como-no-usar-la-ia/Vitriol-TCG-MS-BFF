@@ -149,7 +149,7 @@ async def websocket_endpoint(
                     await client.send(
                         {
                             "type": "error",
-                            "message": f"Error processing message: {str(e)}",
+                            "message": "Internal server error",
                         }
                     )
                 except Exception:

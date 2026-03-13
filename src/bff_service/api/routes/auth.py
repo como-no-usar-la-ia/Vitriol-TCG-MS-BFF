@@ -237,8 +237,8 @@ async def register(
         # Record failed attempt (email already exists could be probing)
         rate_limiter.record_attempt(request, email=request_data.email, success=False)
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"error": e.message, "code": e.code},
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "Registration failed", "code": "registration_failed"},
         ) from e
     except Exception:
         # Record failed attempt on other errors
@@ -292,8 +292,14 @@ async def login(
 
     # Get client info from request
     user_agent = request.headers.get("user-agent")
-    forwarded = request.headers.get("X-Forwarded-For")
-    ip_address = forwarded.split(",")[0] if forwarded else request.client.host  # type: ignore[assignment]
+    from bff_service.config import get_settings as _get_settings
+    from bff_service.security.trusted_ip import get_trusted_client_ip as _get_trusted_ip
+    ip_address = _get_trusted_ip(
+        direct_ip=request.client.host if request.client else "unknown",
+        forwarded_for=request.headers.get("X-Forwarded-For"),
+        real_ip=request.headers.get("X-Real-IP"),
+        trusted_cidrs=_get_settings().trusted_proxy_cidrs,
+    )
     request_id = getattr(request.state, "request_id", None)  # type: ignore[attr-defined]
     correlation_id = getattr(request.state, "correlation_id", None)  # type: ignore[attr-defined]
 
@@ -384,8 +390,14 @@ async def refresh(
         401: If refresh token is invalid, expired, or revoked
     """
     # Get client info from request
-    forwarded = request.headers.get("X-Forwarded-For")
-    ip_address = forwarded.split(",")[0] if forwarded else request.client.host  # type: ignore[assignment]
+    from bff_service.config import get_settings as _get_settings
+    from bff_service.security.trusted_ip import get_trusted_client_ip as _get_trusted_ip
+    ip_address = _get_trusted_ip(
+        direct_ip=request.client.host if request.client else "unknown",
+        forwarded_for=request.headers.get("X-Forwarded-For"),
+        real_ip=request.headers.get("X-Real-IP"),
+        trusted_cidrs=_get_settings().trusted_proxy_cidrs,
+    )
     user_agent = request.headers.get("user-agent")
     request_id = getattr(request.state, "request_id", None)  # type: ignore[attr-defined]
     correlation_id = getattr(request.state, "correlation_id", None)  # type: ignore[attr-defined]
@@ -467,8 +479,14 @@ async def logout(
         400: If refresh token is not found
     """
     # Get client info from request
-    forwarded = request.headers.get("X-Forwarded-For")
-    ip_address = forwarded.split(",")[0] if forwarded else request.client.host  # type: ignore[assignment]
+    from bff_service.config import get_settings as _get_settings
+    from bff_service.security.trusted_ip import get_trusted_client_ip as _get_trusted_ip
+    ip_address = _get_trusted_ip(
+        direct_ip=request.client.host if request.client else "unknown",
+        forwarded_for=request.headers.get("X-Forwarded-For"),
+        real_ip=request.headers.get("X-Real-IP"),
+        trusted_cidrs=_get_settings().trusted_proxy_cidrs,
+    )
     user_agent = request.headers.get("user-agent")
     request_id = getattr(request.state, "request_id", None)  # type: ignore[attr-defined]
     correlation_id = getattr(request.state, "correlation_id", None)  # type: ignore[attr-defined]

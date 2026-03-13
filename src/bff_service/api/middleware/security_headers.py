@@ -92,8 +92,8 @@ class SecurityHeadersConfig:
         if csp_directives is None:
             csp_directives = (
                 "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-                "style-src 'self' 'unsafe-inline'; "
+                "script-src 'self'; "
+                "style-src 'self'; "
                 "img-src 'self' data: https:; "
                 "font-src 'self' data:; "
                 "connect-src 'self'; "
@@ -251,7 +251,13 @@ class SecurityHeadersMiddleware:
 
                 # Content-Security-Policy: Controls resource loading
                 if self._config.csp_enabled:
-                    set_header("Content-Security-Policy", self._config.csp_directives)
+                    path = scope.get("path", "")
+                    if path in {"/docs", "/redoc", "/openapi.json"}:
+                        # CSP relajado para Swagger UI (usa scripts/estilos inline)
+                        csp = "default-src 'self' 'unsafe-inline' https: data:;"
+                    else:
+                        csp = self._config.csp_directives
+                    set_header("Content-Security-Policy", csp)
 
                 # Cross-Origin-Opener-Policy: Controls cross-origin window access
                 set_header("Cross-Origin-Opener-Policy", "same-origin")

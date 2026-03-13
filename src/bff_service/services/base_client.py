@@ -322,16 +322,28 @@ class BaseServiceClient:
                         duration_ms=duration_ms,
                         attempt=attempt + 1,
                     )
+                    logger.warning(
+                        "Downstream error",
+                        service=self._service_name,
+                        status_code=e.response.status_code,
+                        detail=e.response.text,
+                    )
                     raise _status_code_to_error(
                         e.response.status_code,
                         self._service_name,
-                        e.response.text,
+                        None,
                     ) from e
 
+                logger.warning(
+                    "Downstream error",
+                    service=self._service_name,
+                    status_code=e.response.status_code,
+                    detail=e.response.text,
+                )
                 last_error = _status_code_to_error(
                     e.response.status_code,
                     self._service_name,
-                    e.response.text,
+                    None,
                 )
                 log_query_event(
                     event="query_failed",

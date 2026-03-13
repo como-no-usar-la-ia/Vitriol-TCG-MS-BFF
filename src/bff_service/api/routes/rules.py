@@ -1,13 +1,17 @@
 """Rules Service proxy routes for BFF API Gateway."""
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Path
 
 from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.services.rules_client import RulesServiceClient
 
 router = APIRouter(prefix="/rules", tags=["Rules"])
+
+GameCode = Annotated[str, Path(max_length=50, pattern=r"^[a-z0-9_]+$")]
+FormatCode = Annotated[str, Path(max_length=50, pattern=r"^[a-z0-9_]+$")]
+CardName = Annotated[str, Path(max_length=200)]
 
 
 @router.get(
@@ -15,7 +19,7 @@ router = APIRouter(prefix="/rules", tags=["Rules"])
     summary="List formats for a game",
 )
 async def list_formats(
-    game_code: str,
+    game_code: GameCode,
     user: AuthCurrentUser,
 ) -> dict[str, Any]:
     """List all formats for a game from Rules Service.
@@ -39,8 +43,8 @@ async def list_formats(
     summary="Get format details",
 )
 async def get_format_detail(
-    game_code: str,
-    format_code: str,
+    game_code: GameCode,
+    format_code: FormatCode,
     user: AuthCurrentUser,
 ) -> dict[str, Any]:
     """Get format details from Rules Service.
@@ -65,8 +69,8 @@ async def get_format_detail(
     summary="List banned cards for a format",
 )
 async def list_banned_cards(
-    game_code: str,
-    format_code: str,
+    game_code: GameCode,
+    format_code: FormatCode,
     user: AuthCurrentUser,
 ) -> dict[str, Any]:
     """List banned cards for a format from Rules Service.
@@ -91,8 +95,8 @@ async def list_banned_cards(
     summary="Get card legality in all formats",
 )
 async def get_card_legality(
-    game_code: str,
-    card_name: str,
+    game_code: GameCode,
+    card_name: CardName,
     user: AuthCurrentUser,
 ) -> dict[str, Any]:
     """Get legality of a card in all formats from Rules Service.

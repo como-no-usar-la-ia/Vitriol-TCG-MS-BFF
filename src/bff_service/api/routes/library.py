@@ -7,8 +7,9 @@ tenant/user context from JWT authentication.
 import asyncio
 import csv
 import io
+import os
 from typing import Annotated, Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -931,6 +932,14 @@ _COLUMN_ALIASES: dict[str, list[str]] = {
 }
 
 MAX_IMPORT_ROWS = 1000
+MAX_IMPORT_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+ALLOWED_IMPORT_EXTENSIONS = {".csv", ".xlsx"}
+ALLOWED_IMPORT_CONTENT_TYPES = {
+    "text/csv",
+    "text/plain",
+    "application/octet-stream",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 
 
 def _detect_column_mapping(columns: list[str]) -> dict[str, str | None]:
@@ -1005,7 +1014,30 @@ async def import_preview(
     Detects column roles automatically and returns the first 5 rows as preview.
     Maximum supported file size: 1000 data rows.
     """
-    content = await file.read()
+    # Validar extensión
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_IMPORT_EXTENSIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Extensión no permitida: {ext!r}. Usar .csv o .xlsx",
+        )
+
+    # Validar content-type
+    content_type = (file.content_type or "").split(";")[0].strip()
+    if content_type and content_type not in ALLOWED_IMPORT_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Content-type no permitido: {content_type!r}",
+        )
+
+    # Leer con límite de tamaño
+    content = await file.read(MAX_IMPORT_FILE_SIZE + 1)
+    if len(content) > MAX_IMPORT_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Archivo demasiado grande. Máximo permitido: {MAX_IMPORT_FILE_SIZE // (1024 * 1024)} MB",
+        )
+
     filename = (file.filename or "").lower()
 
     if filename.endswith(".xlsx"):
@@ -1089,17 +1121,15 @@ async def import_start(
     Retorna inmediatamente con un job_id. El progreso se emite via WebSocket
     con mensajes tipo "import_progress".
     """
-    job_id = str(uuid4())
     user_id_str = str(user.user_id)
     tenant_id_str = str(user.tenant_id)
 
-    job = import_service.ImportJob(
-        job_id=job_id,
+    job = import_service.create_job(
         user_id=user_id_str,
-        status="pending",
+        tenant_id=tenant_id_str,
         total=len(request_data.rows),
     )
-    import_service._import_jobs[job_id] = job
+    job_id = job.job_id
 
     connection_manager = get_connection_manager()
     library_client = LibraryServiceClient()

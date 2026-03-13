@@ -30,6 +30,22 @@ from structlog.stdlib import get_logger
 
 logger = get_logger(__name__)
 
+_SENSITIVE_PARAMS = frozenset({"token", "password", "secret", "key", "auth", "api_key"})
+
+
+def _sanitize_query_string(qs: str) -> str:
+    """Reemplaza valores de parámetros sensibles con [REDACTED]."""
+    parts = []
+    for part in qs.split("&"):
+        name, sep, val = part.partition("=")
+        parts.append(f"{name}=[REDACTED]" if sep and name.lower() in _SENSITIVE_PARAMS else part)
+    return "&".join(parts)
+
+
+def _sanitize_user_agent(ua: str, max_length: int = 200) -> str:
+    """Trunca el User-Agent a una longitud máxima segura."""
+    return ua[:max_length]
+
 
 class RequestLoggingMiddleware:
     """ASGI middleware that logs HTTP requests and WebSocket events.
@@ -110,9 +126,9 @@ class RequestLoggingMiddleware:
             event="request_started",
             method=scope["method"],
             path=scope["path"],
-            query_string=scope.get("query_string", b"").decode(errors="ignore"),
+            query_string=_sanitize_query_string(scope.get("query_string", b"").decode(errors="ignore")),
             client_ip=client_ip,
-            user_agent=headers.get("user-agent", ""),
+            user_agent=_sanitize_user_agent(headers.get("user-agent", "")),
         )
 
         # Wrap send to capture status code

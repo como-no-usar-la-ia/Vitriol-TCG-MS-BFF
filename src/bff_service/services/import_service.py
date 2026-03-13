@@ -5,8 +5,10 @@ resolviéndolas contra el catálogo y agregándolas a la librería del usuario.
 """
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from structlog import get_logger
 
@@ -28,6 +30,42 @@ class ImportJob:
     created: int = 0
     skipped: int = 0
     errors: list[dict[str, Any]] = field(default_factory=list)
+    created_at: float = field(default_factory=time.time)
+
+
+def create_job(user_id: str, tenant_id: str, total: int) -> "ImportJob":
+    """Crea un nuevo job de importación y lo agrega al store.
+
+    También ejecuta limpieza de jobs terminados y viejos.
+
+    Args:
+        user_id: ID del usuario propietario
+        tenant_id: ID del tenant (no usado en store pero parte del contrato)
+        total: Número total de filas a procesar
+
+    Returns:
+        El nuevo ImportJob creado
+    """
+    _cleanup_stale_jobs()
+    job_id = str(uuid4())
+    job = ImportJob(job_id=job_id, user_id=user_id, status="pending", total=total)
+    _import_jobs[job_id] = job
+    return job
+
+
+def _cleanup_stale_jobs(max_age: int = 3600) -> None:
+    """Elimina jobs terminados con más de max_age segundos.
+
+    Args:
+        max_age: Antigüedad máxima en segundos (default 1 hora)
+    """
+    cutoff = time.time() - max_age
+    to_delete = [
+        k for k, v in _import_jobs.items()
+        if v.status in {"done", "failed"} and v.created_at < cutoff
+    ]
+    for k in to_delete:
+        del _import_jobs[k]
 
 
 def get_job(job_id: str, user_id: str) -> "ImportJob | None":
@@ -188,4 +226,4 @@ async def _broadcast_progress(
         logger.warning("No se pudo emitir progreso de importación", error=str(exc))
 
 
-__all__ = ["ImportJob", "start_import", "get_job", "_import_jobs"]
+__all__ = ["ImportJob", "start_import", "get_job", "create_job", "_import_jobs"]
