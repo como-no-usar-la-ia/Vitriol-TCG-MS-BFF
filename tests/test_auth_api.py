@@ -317,9 +317,9 @@ def test_register_duplicate_email(client: TestClient, test_user_data):
     response1 = client.post("/api/v1/auth/register", json=test_user_data)
     assert response1.status_code == 201
 
-    # Second registration with same email
+    # Second registration with same email — ahora devuelve 409 (no enumera el email)
     response2 = client.post("/api/v1/auth/register", json=test_user_data)
-    assert response2.status_code == 400
+    assert response2.status_code == 409
 
     data = response2.json()
     assert "error" in data or "detail" in data

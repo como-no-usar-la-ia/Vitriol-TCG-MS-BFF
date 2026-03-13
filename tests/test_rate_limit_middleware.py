@@ -476,27 +476,43 @@ class TestRateLimitMiddlewareInit:
 class TestRateLimitMiddlewareGetClientIP:
     """Tests for _get_client_ip method."""
 
-    def test_get_client_ip_from_x_forwarded_for(self) -> None:
-        """Test getting IP from X-Forwarded-For header."""
+    def test_get_client_ip_from_x_forwarded_for_trusted(self) -> None:
+        """Test getting IP from X-Forwarded-For cuando el proxy directo es confiable."""
         app = FastAPI()
         middleware = RateLimitMiddleware(app, enabled=False)
 
         request = MagicMock(spec=Request)
-        request.headers = {"X-Forwarded-For": "203.0.113.1, 198.51.100.1"}
-        request.client = None
+        request.headers = {"X-Forwarded-For": "203.0.113.1, 192.0.2.2"}
+        # 192.0.2.2 está en 192.0.2.1/8 → proxy confiable
+        request.client.host = "192.0.2.2"
 
         ip = middleware._get_client_ip(request)
 
         assert ip == "203.0.113.1"
 
-    def test_get_client_ip_from_x_real_ip(self) -> None:
-        """Test getting IP from X-Real-IP header."""
+    def test_get_client_ip_x_forwarded_for_untrusted_proxy(self) -> None:
+        """Test que X-Forwarded-For se ignora si el proxy no es confiable."""
+        app = FastAPI()
+        middleware = RateLimitMiddleware(app, enabled=False)
+
+        request = MagicMock(spec=Request)
+        request.headers = {"X-Forwarded-For": "203.0.113.1, 192.0.2.18"}
+        # 192.0.2.18 no está en los CIDRs confiables → se usa la IP directa
+        request.client.host = "192.0.2.18"
+
+        ip = middleware._get_client_ip(request)
+
+        assert ip == "192.0.2.18"
+
+    def test_get_client_ip_from_x_real_ip_trusted(self) -> None:
+        """Test getting IP from X-Real-IP cuando el proxy directo es confiable."""
         app = FastAPI()
         middleware = RateLimitMiddleware(app, enabled=False)
 
         request = MagicMock(spec=Request)
         request.headers = {"X-Real-IP": "203.0.113.50"}
-        request.client = None
+        # 127.0.0.1 es confiable
+        request.client.host = "127.0.0.1"
 
         ip = middleware._get_client_ip(request)
 

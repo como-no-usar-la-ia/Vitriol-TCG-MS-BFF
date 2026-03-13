@@ -184,23 +184,35 @@ class TestAuthRateLimiter:
         # Email counter should be reset (but IP counter still counts failures)
         assert email_remaining == 3
 
-    def test_get_client_ip_with_forwarded_header(self):
-        """Test getting client IP from X-Forwarded-For header."""
+    def test_get_client_ip_with_forwarded_header_trusted_proxy(self):
+        """Test getting client IP from X-Forwarded-For when direct IP is a trusted proxy."""
         request = Mock()
+        # 192.0.2.6 está en el CIDR 192.0.2.1/8 → proxy confiable
+        request.client = Mock(host="192.0.2.6")
+        request.headers = {"X-Forwarded-For": "203.0.113.1, 192.0.2.6"}
+
+        ip = self.limiter._get_client_ip(request)
+        assert ip == "203.0.113.1"
+
+    def test_get_client_ip_with_forwarded_header_untrusted_proxy(self):
+        """Test que X-Forwarded-For se ignora si el proxy no es confiable."""
+        request = Mock()
+        # 192.0.2.18 no está en los CIDRs confiables por defecto
         request.client = Mock(host="192.0.2.18")
         request.headers = {"X-Forwarded-For": "192.0.2.2, 192.0.2.18"}
 
         ip = self.limiter._get_client_ip(request)
-        assert ip == "192.0.2.2"
+        assert ip == "192.0.2.18"
 
-    def test_get_client_ip_with_real_ip_header(self):
-        """Test getting client IP from X-Real-IP header."""
+    def test_get_client_ip_with_real_ip_header_trusted_proxy(self):
+        """Test getting client IP from X-Real-IP when direct IP is a trusted proxy."""
         request = Mock()
-        request.client = Mock(host="192.0.2.18")
-        request.headers = {"X-Real-IP": "192.0.2.3"}
+        # 192.0.2.9 está en el CIDR 172.0.0.0/8 → proxy confiable
+        request.client = Mock(host="192.0.2.9")
+        request.headers = {"X-Real-IP": "203.0.113.2"}
 
         ip = self.limiter._get_client_ip(request)
-        assert ip == "192.0.2.3"
+        assert ip == "203.0.113.2"
 
     def test_get_client_ip_fallback(self):
         """Test getting client IP fallback to direct address."""
