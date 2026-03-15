@@ -4,18 +4,15 @@ Provides HTTP client for communicating with the Library Service.
 Handles user library operations: items, locations, stats.
 """
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import UUID
 
-from pydantic import EmailStr
 from structlog import get_logger
 
 from bff_service.config import get_settings
 from bff_service.services.base_client import (
     BaseServiceClient,
-    BadRequestError as ServiceBadRequestError,
-    NotFoundError as ServiceNotFoundError,
 )
 
 logger = get_logger(__name__)
@@ -114,7 +111,7 @@ class LibraryServiceClient(BaseServiceClient):
             set_code=set_code,
         )
 
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             "/library",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -141,7 +138,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Item not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/library/items/{item_id}",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -202,7 +199,7 @@ class LibraryServiceClient(BaseServiceClient):
             quantity=quantity,
         )
 
-        return await self.post(
+        return await self.post(  # type: ignore[no-any-return]
             "/library/items",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -272,7 +269,7 @@ class LibraryServiceClient(BaseServiceClient):
             updates=list(json_data.keys()),
         )
 
-        return await self.put(
+        return await self.put(  # type: ignore[no-any-return]
             f"/library/items/{item_id}",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -335,7 +332,7 @@ class LibraryServiceClient(BaseServiceClient):
             location_id=location_id,
         )
 
-        return await self.put(
+        return await self.put(  # type: ignore[no-any-return]
             f"/library/items/{item_id}/location",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -371,7 +368,7 @@ class LibraryServiceClient(BaseServiceClient):
 
         # Library Service returns {"locations": [...], "total": N}
         if isinstance(result, dict):
-            return result.get("locations", [])
+            return result.get("locations", [])  # type: ignore[no-any-return]
         return result if isinstance(result, list) else []
 
     async def create_location(
@@ -412,7 +409,7 @@ class LibraryServiceClient(BaseServiceClient):
             location_type=location_type,
         )
 
-        return await self.post(
+        return await self.post(  # type: ignore[no-any-return]
             "/library/locations",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -439,7 +436,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Location not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/library/locations/{location_id}",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -487,7 +484,7 @@ class LibraryServiceClient(BaseServiceClient):
             updates=list(json_data.keys()),
         )
 
-        return await self.put(
+        return await self.put(  # type: ignore[no-any-return]
             f"/library/locations/{location_id}",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -544,7 +541,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Location not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/library/locations/{location_id}/items",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -571,7 +568,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Location not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/library/locations/{location_id}/stats",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -598,7 +595,7 @@ class LibraryServiceClient(BaseServiceClient):
         Raises:
             ServiceClientError: Service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             "/library/stats",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -613,7 +610,7 @@ class LibraryServiceClient(BaseServiceClient):
         Raises:
             ServiceUnavailableError: Service is down
         """
-        return await self.get("/library/health")
+        return await self.get("/library/health")  # type: ignore[no-any-return]
 
     # ========================================================================
     # Streaming Support
@@ -624,7 +621,7 @@ class LibraryServiceClient(BaseServiceClient):
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
         page_size: int = 100,
-        **filters,
+        **filters: Any,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream library items across all pages.
 
@@ -744,7 +741,7 @@ class LibraryServiceClient(BaseServiceClient):
             game_id=game_id,
         )
 
-        return await self.post(
+        return await self.post(  # type: ignore[no-any-return]
             "/decks",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -794,7 +791,7 @@ class LibraryServiceClient(BaseServiceClient):
             location_id=location_id,
         )
 
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             "/decks",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -821,7 +818,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Deck not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/decks/{deck_id}",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -830,12 +827,12 @@ class LibraryServiceClient(BaseServiceClient):
     async def update_deck(
         self,
         deck_id: UUID | str,
-        name: str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
-        description: str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
-        location_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
-        format_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
-        is_archived: bool | None | type(Ellipsis) = ...,  # type: ignore[assignment]
-        commander_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[assignment]
+        name: str | None | type(Ellipsis) = ...,  # type: ignore[valid-type]
+        description: str | None | type(Ellipsis) = ...,  # type: ignore[valid-type]
+        location_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[valid-type]
+        format_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[valid-type]
+        is_archived: bool | None | type(Ellipsis) = ...,  # type: ignore[valid-type]
+        commander_id: UUID | str | None | type(Ellipsis) = ...,  # type: ignore[valid-type]
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -881,7 +878,7 @@ class LibraryServiceClient(BaseServiceClient):
             updates=list(json_data.keys()),
         )
 
-        return await self.patch(
+        return await self.patch(  # type: ignore[no-any-return]
             f"/decks/{deck_id}",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -939,7 +936,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Deck not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/decks/{deck_id}/items",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -966,7 +963,7 @@ class LibraryServiceClient(BaseServiceClient):
             NotFoundError: Deck not found
             ServiceClientError: Other service errors
         """
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/decks/{deck_id}/stats",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -988,7 +985,7 @@ class LibraryServiceClient(BaseServiceClient):
             tenant_id=tenant_id,
             user_id=user_id,
         )
-        return result.get("catalog_item_ids", [])
+        return result.get("catalog_item_ids", [])  # type: ignore[no-any-return]
 
     async def batch_add_items(
         self,
@@ -1010,7 +1007,7 @@ class LibraryServiceClient(BaseServiceClient):
         """
         logger.info("Batch adding items", count=len(items))
 
-        return await self.post(
+        return await self.post(  # type: ignore[no-any-return]
             "/library/items/batch",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -1036,7 +1033,7 @@ class LibraryServiceClient(BaseServiceClient):
         Returns:
             Dict with 'items' list containing library items with card details
         """
-        return await self.post(
+        return await self.post(  # type: ignore[no-any-return]
             "/library/items/by-canonical-names",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -1080,7 +1077,7 @@ class LibraryServiceClient(BaseServiceClient):
         if format_name:
             url = f"{url}?format_name={format_name}"
 
-        return await self.post(
+        return await self.post(  # type: ignore[no-any-return]
             url,
             tenant_id=tenant_id,
             user_id=user_id,
@@ -1109,7 +1106,7 @@ class LibraryServiceClient(BaseServiceClient):
         """
         logger.info("Analyzing deck", deck_id=deck_id)
 
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/decks/{deck_id}/analyze",
             tenant_id=tenant_id,
             user_id=user_id,
@@ -1143,11 +1140,101 @@ class LibraryServiceClient(BaseServiceClient):
             limit=limit,
         )
 
-        return await self.get(
+        return await self.get(  # type: ignore[no-any-return]
             f"/decks/{deck_id}/suggestions",
             tenant_id=tenant_id,
             user_id=user_id,
             params={"limit": min(limit, 50)},
+        )
+
+    # ========================================================================
+    # DeckCard — lista abstracta del mazo
+    # ========================================================================
+
+    async def add_deck_card(
+        self,
+        deck_id: UUID | str,
+        catalog_item_id: UUID | str,
+        quantity: int = 1,
+        is_sideboard: bool = False,
+        preferred_print_id: UUID | str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Agregar una carta a la lista del mazo."""
+        json_data: dict[str, Any] = {
+            "catalog_item_id": str(catalog_item_id),
+            "quantity": quantity,
+            "is_sideboard": is_sideboard,
+        }
+        if preferred_print_id is not None:
+            json_data["preferred_print_id"] = str(preferred_print_id)
+
+        return await self.post(  # type: ignore[no-any-return]
+            f"/decks/{deck_id}/cards",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def get_deck_cards(
+        self,
+        deck_id: UUID | str,
+        is_sideboard: bool | None = None,
+        only_proxies: bool = False,
+        page: int = 1,
+        limit: int = 100,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Listar cartas del mazo con owned_count y proxy_count."""
+        params: dict[str, Any] = {"page": page, "limit": min(limit, 200), "only_proxies": only_proxies}
+        if is_sideboard is not None:
+            params["is_sideboard"] = is_sideboard
+
+        return await self.get(  # type: ignore[no-any-return]
+            f"/decks/{deck_id}/cards",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+
+    async def update_deck_card(
+        self,
+        deck_id: UUID | str,
+        card_id: UUID | str,
+        quantity: int | None = None,
+        preferred_print_id: UUID | str | None = None,
+        clear_preferred_print: bool = False,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Actualizar cantidad o arte de proxy de una carta en el mazo."""
+        json_data: dict[str, Any] = {"clear_preferred_print": clear_preferred_print}
+        if quantity is not None:
+            json_data["quantity"] = quantity
+        if preferred_print_id is not None:
+            json_data["preferred_print_id"] = str(preferred_print_id)
+
+        return await self.patch(  # type: ignore[no-any-return]
+            f"/decks/{deck_id}/cards/{card_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            json_data=json_data,
+        )
+
+    async def delete_deck_card(
+        self,
+        deck_id: UUID | str,
+        card_id: UUID | str,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> None:
+        """Eliminar una carta de la lista del mazo."""
+        await self.delete(
+            f"/decks/{deck_id}/cards/{card_id}",
+            tenant_id=tenant_id,
+            user_id=user_id,
         )
 
 

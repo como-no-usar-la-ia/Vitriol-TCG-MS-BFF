@@ -3,22 +3,21 @@
 Proxies requests to the Library Service for deck management.
 """
 
-import logging
-from typing import Annotated
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi import APIRouter, Query, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from structlog import get_logger
 
-from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
-from bff_service.services.library_client import LibraryServiceClient
+from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.services.base_client import (
-    ServiceClientError,
-    NotFoundError,
     InternalServiceError,
+    NotFoundError,
+    ServiceClientError,
 )
+from bff_service.services.library_client import LibraryServiceClient
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -58,14 +57,14 @@ class DeckUpdateRequest(BaseModel):
 
 @router.post(
     "/decks",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Create a new deck",
 )
 async def create_deck(
     request_data: DeckCreateRequest,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Create a new deck.
 
     Args:
@@ -98,7 +97,7 @@ async def create_deck(
 
 @router.get(
     "/decks",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="List all decks",
 )
@@ -108,7 +107,7 @@ async def list_decks(
     format_id: UUID | None = Query(None, description="Filter by format ID"),
     location_id: UUID | None = Query(None, description="Filter by location/container ID"),
     include_archived: bool = Query(False, description="Include archived decks"),
-) -> dict:
+) -> dict[str, Any]:
     """List all decks for the user.
 
     Args:
@@ -141,14 +140,14 @@ async def list_decks(
 
 @router.get(
     "/decks/{deck_id}",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Get deck by ID",
 )
 async def get_deck(
     deck_id: UUID,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Get a specific deck by ID.
 
     Args:
@@ -176,7 +175,7 @@ async def get_deck(
 
 @router.patch(
     "/decks/{deck_id}",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Update deck",
 )
@@ -184,7 +183,7 @@ async def update_deck(
     deck_id: UUID,
     request_data: DeckUpdateRequest,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Update a deck.
 
     Args:
@@ -258,7 +257,7 @@ async def delete_deck(
 
 @router.get(
     "/decks/{deck_id}/items",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Get deck items",
 )
@@ -267,7 +266,7 @@ async def get_deck_items(
     user: AuthCurrentUser,
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
-) -> dict:
+) -> dict[str, Any]:
     """Get items in a deck.
 
     Args:
@@ -299,14 +298,14 @@ async def get_deck_items(
 
 @router.get(
     "/decks/{deck_id}/stats",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Get deck statistics",
 )
 async def get_deck_stats(
     deck_id: UUID,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any]:
     """Get statistics for a deck.
 
     Args:
@@ -339,7 +338,7 @@ async def get_deck_stats(
 
 @router.post(
     "/decks/{deck_id}/validate",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Validate deck against format rules",
 )
@@ -347,7 +346,7 @@ async def validate_deck(
     deck_id: UUID,
     user: AuthCurrentUser,
     format_name: str | None = Query(None, description="Format to validate against"),
-) -> dict:
+) -> dict[str, Any] | JSONResponse:
     """Validate a deck against format rules.
 
     Checks deck size, card copies, banned/restricted lists.
@@ -410,14 +409,14 @@ async def validate_deck(
 
 @router.get(
     "/decks/{deck_id}/analyze",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Analyze deck composition",
 )
 async def analyze_deck(
     deck_id: UUID,
     user: AuthCurrentUser,
-) -> dict:
+) -> dict[str, Any] | JSONResponse:
     """Analyze deck composition and statistics.
 
     Provides mana curve, color distribution, type breakdown.
@@ -478,7 +477,7 @@ async def analyze_deck(
 
 @router.get(
     "/decks/{deck_id}/suggestions",
-    response_model=dict,
+    response_model=dict[str, Any],
     tags=["Decks"],
     summary="Get card suggestions for deck",
 )
@@ -486,7 +485,7 @@ async def get_deck_suggestions(
     deck_id: UUID,
     user: AuthCurrentUser,
     limit: int = Query(10, ge=1, le=50, description="Maximum suggestions"),
-) -> dict:
+) -> dict[str, Any] | JSONResponse:
     """Get card suggestions for deck improvement.
 
     Suggests cards based on color identity, format staples, and gaps.
@@ -542,6 +541,141 @@ async def get_deck_suggestions(
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"error": e.message, "code": "SERVICE_ERROR"},
+        )
+    finally:
+        await client.close()
+
+
+# ================================================================================
+# DeckCard Endpoints — lista abstracta del mazo
+# ================================================================================
+
+
+class DeckCardCreateRequest(BaseModel):
+    """Request para agregar una carta al mazo."""
+
+    catalog_item_id: UUID = Field(..., description="UUID del CatalogItem (versión canónica)")
+    quantity: int = Field(1, ge=1, le=99, description="Cantidad de copias")
+    is_sideboard: bool = Field(False, description="True si va al sideboard")
+    preferred_print_id: UUID | None = Field(None, description="Versión preferida para proxy")
+
+
+class DeckCardUpdateRequest(BaseModel):
+    """Request para actualizar una carta del mazo."""
+
+    quantity: int | None = Field(None, ge=1, le=99)
+    preferred_print_id: UUID | None = Field(None)
+    clear_preferred_print: bool = Field(False, description="Limpiar arte preferido")
+
+
+@router.post(
+    "/decks/{deck_id}/cards",
+    response_model=dict[str, Any],
+    status_code=201,
+    tags=["Decks"],
+    summary="Agregar carta a la lista del mazo",
+)
+async def add_deck_card(
+    deck_id: UUID,
+    request_data: DeckCardCreateRequest,
+    user: AuthCurrentUser,
+) -> dict[str, Any]:
+    """Agregar una carta a la lista del mazo.
+
+    Si la carta ya existe en el mazo con el mismo is_sideboard, incrementa quantity.
+    """
+    client = LibraryServiceClient()
+    try:
+        return await client.add_deck_card(
+            deck_id=deck_id,
+            catalog_item_id=request_data.catalog_item_id,
+            quantity=request_data.quantity,
+            is_sideboard=request_data.is_sideboard,
+            preferred_print_id=request_data.preferred_print_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}/cards",
+    response_model=dict[str, Any],
+    tags=["Decks"],
+    summary="Listar cartas del mazo con estado de disponibilidad",
+)
+async def list_deck_cards(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+    is_sideboard: bool | None = Query(None, description="Filtrar main deck (false) o sideboard (true)"),
+    only_proxies: bool = Query(False, description="Solo cartas que necesitan proxy"),
+    page: int = Query(1, ge=1),
+    limit: int = Query(100, ge=1, le=200),
+) -> dict[str, Any]:
+    """Listar cartas del mazo con owned_count y proxy_count calculados."""
+    client = LibraryServiceClient()
+    try:
+        return await client.get_deck_cards(
+            deck_id=deck_id,
+            is_sideboard=is_sideboard,
+            only_proxies=only_proxies,
+            page=page,
+            limit=limit,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.patch(
+    "/decks/{deck_id}/cards/{card_id}",
+    response_model=dict[str, Any],
+    tags=["Decks"],
+    summary="Actualizar carta en la lista del mazo",
+)
+async def update_deck_card(
+    deck_id: UUID,
+    card_id: UUID,
+    request_data: DeckCardUpdateRequest,
+    user: AuthCurrentUser,
+) -> dict[str, Any]:
+    """Actualizar cantidad o arte de proxy de una carta en la lista del mazo."""
+    client = LibraryServiceClient()
+    try:
+        return await client.update_deck_card(
+            deck_id=deck_id,
+            card_id=card_id,
+            quantity=request_data.quantity,
+            preferred_print_id=request_data.preferred_print_id,
+            clear_preferred_print=request_data.clear_preferred_print,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.delete(
+    "/decks/{deck_id}/cards/{card_id}",
+    status_code=204,
+    tags=["Decks"],
+    summary="Eliminar carta de la lista del mazo",
+)
+async def delete_deck_card(
+    deck_id: UUID,
+    card_id: UUID,
+    user: AuthCurrentUser,
+) -> None:
+    """Eliminar una carta de la lista del mazo."""
+    client = LibraryServiceClient()
+    try:
+        await client.delete_deck_card(
+            deck_id=deck_id,
+            card_id=card_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
         )
     finally:
         await client.close()
