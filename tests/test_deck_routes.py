@@ -1105,3 +1105,90 @@ class TestDeckCardRoutes:
                 json={"catalog_item_id": str(uuid.uuid4()), "quantity": 1},
             )
             assert response.status_code == 401
+
+
+class TestProxyPdfRoute:
+    """Tests del endpoint GET /decks/{id}/proxy-pdf."""
+
+    def test_genera_pdf_exitoso(self, client):
+        """Con cartas válidas retorna application/pdf."""
+        deck_id = uuid.uuid4()
+        mock_cards = {
+            "items": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "deck_id": str(deck_id),
+                    "catalog_item_id": str(uuid.uuid4()),
+                    "card_name": "Lightning Bolt",
+                    "quantity": 4,
+                    "is_sideboard": False,
+                    "image_uri": None,
+                    "proxy_image_uri": None,
+                    "owned_count": 2,
+                    "proxy_count": 2,
+                    "created_at": "2026-01-01T00:00:00",
+                    "updated_at": "2026-01-01T00:00:00",
+                }
+            ],
+            "total": 1,
+            "total_quantity": 4,
+            "total_owned": 2,
+            "total_proxies": 2,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_cards",
+            new_callable=AsyncMock,
+        ) as mock_cards_call:
+            mock_cards_call.return_value = mock_cards
+
+            response = client.get(f"/api/v1/decks/{deck_id}/proxy-pdf")
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content[:4] == b"%PDF"
+        assert f"proxy-deck-{deck_id}" in response.headers["content-disposition"]
+
+    def test_mazo_vacio_genera_pdf(self, client):
+        """Mazo sin cartas genera PDF vacío pero válido."""
+        deck_id = uuid.uuid4()
+        mock_cards = {
+            "items": [],
+            "total": 0,
+            "total_quantity": 0,
+            "total_owned": 0,
+            "total_proxies": 0,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_cards",
+            new_callable=AsyncMock,
+        ) as mock_cards_call:
+            mock_cards_call.return_value = mock_cards
+
+            response = client.get(f"/api/v1/decks/{deck_id}/proxy-pdf")
+
+        assert response.status_code == 200
+        assert response.content[:4] == b"%PDF"
+
+    def test_mazo_no_encontrado_retorna_404(self, client):
+        """Si el mazo no existe retorna 404."""
+        from bff_service.services.base_client import NotFoundError
+
+        deck_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_cards",
+            new_callable=AsyncMock,
+            side_effect=NotFoundError(message="Deck not found", service="library"),
+        ):
+            response = client.get(f"/api/v1/decks/{deck_id}/proxy-pdf")
+
+        assert response.status_code == 404
+
+    def test_sin_auth_retorna_401(self, test_app):
+        """Sin autenticación retorna 401."""
+        deck_id = uuid.uuid4()
+        with TestClient(test_app) as unauth_client:
+            response = unauth_client.get(f"/api/v1/decks/{deck_id}/proxy-pdf")
+        assert response.status_code == 401

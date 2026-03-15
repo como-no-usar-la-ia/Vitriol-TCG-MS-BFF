@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from structlog import get_logger
 
@@ -18,6 +18,11 @@ from bff_service.services.base_client import (
     ServiceClientError,
 )
 from bff_service.services.library_client import LibraryServiceClient
+from bff_service.services.proxy_generator import (
+    ProxyGenerator,
+    ProxyGeneratorOptions,
+    cards_from_deck_response,
+)
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -679,6 +684,71 @@ async def delete_deck_card(
         )
     finally:
         await client.close()
+
+
+@router.get(
+    "/decks/{deck_id}/proxy-pdf",
+    tags=["Decks"],
+    summary="Generar PDF de proxies del mazo",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {"application/pdf": {}},
+            "description": "PDF con proxies imprimibles del mazo",
+        },
+        404: {"description": "Mazo no encontrado"},
+    },
+)
+async def generate_proxy_pdf(
+    deck_id: UUID,
+    user: AuthCurrentUser,
+    include_sideboard: bool = Query(False, description="Incluir cartas del sideboard"),
+) -> Response:
+    """Genera un PDF imprimible con proxies de las cartas del mazo.
+
+    El PDF tiene layout 3×3 cartas por página (tamaño A4), cada carta en 63×88mm.
+    Se descarga la imagen de cada carta desde la URL almacenada en el catálogo.
+    Las cartas con proxy_image_uri usan esa imagen alternativa.
+    """
+    client = LibraryServiceClient()
+    try:
+        # Obtener lista de cartas del mazo (DeckCards con imagen)
+        result = await client.get_deck_cards(
+            deck_id=deck_id,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+            limit=200,
+        )
+    except NotFoundError:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": f"Deck {deck_id} not found"},
+        )
+    except (InternalServiceError, ServiceClientError) as exc:
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"detail": str(exc)},
+        )
+    finally:
+        await client.close()
+
+    deck_cards = result.get("items", [])
+    proxy_cards = cards_from_deck_response(deck_cards)
+
+    generator = ProxyGenerator()
+    try:
+        pdf_bytes = await generator.generate(
+            cards=proxy_cards,
+            options=ProxyGeneratorOptions(include_sideboard=include_sideboard),
+        )
+    finally:
+        await generator.close()
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="proxy-deck-{deck_id}.pdf"'},
+    )
 
 
 __all__ = ["router"]
