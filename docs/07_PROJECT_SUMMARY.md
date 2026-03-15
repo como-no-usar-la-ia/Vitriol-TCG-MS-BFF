@@ -1,8 +1,8 @@
 # BFF API Gateway - Resumen del Proyecto
 
-**Fecha:** 2026-02-06
+**Fecha:** 2026-03-15
 **Versión:** 0.1.0
-**Estado:** ✅ Fase 8 Completada + Revisión de Seguridad Completada
+**Estado:** ✅ Fase 8 + Seguridad + Deckbuilder + OCR + DeckCard + Proxy PDF Completados
 
 ---
 
@@ -82,6 +82,10 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 | 6 | Caching | ✅ | cache.py, Redis/Memory backends |
 | 7 | Aggregation | ✅ | aggregation.py, aggregation routes |
 | 8 | WebSocket | ✅ | websocket/manager.py, websocket/routes.py |
+| 9 | Seguridad | ✅ | auth_rate_limit.py, ip_block.py, security_headers.py |
+| 10 | Deckbuilder + OCR | ✅ | deck.py, ocr.py, rules.py |
+| 11 | Importación de colecciones | ✅ | import_service.py, library.py (import endpoints) |
+| 12 | DeckCard + Proxy PDF | ✅ | deck.py (DeckCard CRUD), proxy_generator.py |
 
 ---
 
@@ -94,10 +98,18 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 | Health | 3 |
 | Authentication | 7 |
 | Catalog (Proxy) | 5 |
-| Library (Proxy) | 15 |
+| Library Items + Locations | 15 |
 | Aggregation | 4 |
 | WebSocket | 2 HTTP + 1 WS |
-| **TOTAL** | **37** |
+| Search (hybrid + semántica) | 5 |
+| OCR | 1 |
+| Decks CRUD | 5 |
+| Deckbuilder (validate/analyze/suggest) | 3 |
+| DeckCard CRUD | 4 |
+| Proxy PDF | 1 |
+| Importación de colecciones | 3 |
+| Rules (proxy) | 3 |
+| **TOTAL** | **~62** |
 
 ### Detalle
 
@@ -122,7 +134,7 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 - `POST /api/v1/catalog/import` - Importar catálogo
 - `GET /api/v1/catalog/health` - Health check del servicio
 
-#### Library Proxy Endpoints (15)
+#### Library Items + Locations (15)
 
 **Items:**
 - `GET /api/v1/library/items` - Listar items
@@ -131,6 +143,7 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 - `PUT /api/v1/library/items/{id}` - Actualizar item
 - `DELETE /api/v1/library/items/{id}` - Eliminar item
 - `PUT /api/v1/library/items/{id}/location` - Mover item
+- `POST /api/v1/library/items/batch` - Agregar múltiples items
 
 **Locations:**
 - `GET /api/v1/library/locations` - Listar ubicaciones
@@ -143,7 +156,51 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 
 **Stats:**
 - `GET /api/v1/library/stats` - Estadísticas generales
-- `GET /api/v1/library/health` - Health check del servicio
+
+#### Importación de Colecciones (3)
+- `POST /api/v1/library/import/preview` - Preview de CSV/XLSX (columnas + muestra)
+- `POST /api/v1/library/import/start` - Iniciar importación en background
+- `GET /api/v1/library/import/{job_id}/status` - Estado del job de importación
+
+#### Deck CRUD (5)
+- `POST /api/v1/decks` - Crear mazo
+- `GET /api/v1/decks` - Listar mazos
+- `GET /api/v1/decks/{id}` - Obtener mazo
+- `PATCH /api/v1/decks/{id}` - Actualizar mazo
+- `DELETE /api/v1/decks/{id}` - Eliminar mazo
+
+#### Deckbuilder (3)
+- `POST /api/v1/decks/{id}/validate` - Validar mazo contra reglas de formato
+- `GET /api/v1/decks/{id}/analyze` - Análisis completo (mana curve, colores, tipos)
+- `GET /api/v1/decks/{id}/suggestions` - Sugerencias de cartas
+
+#### DeckCard CRUD (4) — lista abstracta del mazo
+- `POST /api/v1/decks/{id}/cards` - Agregar carta al mazo
+- `GET /api/v1/decks/{id}/cards` - Listar cartas del mazo con owned_count/proxy_count
+- `PATCH /api/v1/decks/{id}/cards/{card_id}` - Actualizar cantidad o arte de proxy
+- `DELETE /api/v1/decks/{id}/cards/{card_id}` - Eliminar carta del mazo
+
+#### Proxy PDF (1)
+- `GET /api/v1/decks/{id}/proxy-pdf` - Generar PDF imprimible de proxies del mazo
+  - Descarga imágenes de cartas, layout 3×3 en A4 (63×88mm por carta)
+  - Param `include_sideboard=true` para incluir sideboard
+  - Usa `proxy_image_uri` si está seteado, sino `image_uri`
+  - Retorna `application/pdf` con header `Content-Disposition: attachment`
+
+#### OCR (1)
+- `POST /api/v1/ocr/extract` - Extrae datos de carta desde imagen (multilingual pipeline)
+
+#### Search (5)
+- `GET /api/v1/search` - Búsqueda full-text con filtros
+- `POST /api/v1/search/hybrid` - Búsqueda híbrida (full-text + semántica)
+- `GET /api/v1/search/sets` - Listar sets disponibles
+- `GET /api/v1/search/by-translated-name` - Búsqueda por nombre traducido
+- `GET /api/v1/search/by-any-translated-name` - Búsqueda en todos los idiomas
+
+#### Rules Proxy (3)
+- `GET /api/v1/rules/{game}/formats` - Listar formatos del juego
+- `GET /api/v1/rules/{game}/formats/{format}` - Detalle de formato
+- `GET /api/v1/rules/{game}/banned/{format}` - Cartas baneadas en formato
 
 #### Aggregation Endpoints (4)
 - `GET /api/v1/dashboard` - Dashboard del usuario (agregado)
@@ -163,7 +220,7 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 ### Cobertura Total
 
 ```
-============================== 195+ passed ==============================
+============================== 953 passed ==============================
 ```
 
 | Suite | Tests | Descripción |
@@ -179,11 +236,15 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 | test_cache.py | 21 | Redis/in-memory, TTL, serialization, LRU, cleanup |
 | test_aggregation.py | 10 | Dashboard, search, analyze, parallel |
 | test_websocket.py | 15 | WebSocket, manager, subscriptions, sync |
-| **test_auth_rate_limit.py** | **20** | **Auth rate limiting (nuevo)** |
-| **test_security_headers_middleware.py** | **13** | **Security headers (nuevo)** |
-| **test_payload_limit_middleware.py** | **10** | **Payload size limiting** |
-| **test_ip_block_middleware.py** | **16** | **IP blocking service** |
-| **TOTAL** | **~200** | **100% passing** |
+| test_auth_rate_limit.py | 20 | Auth rate limiting |
+| test_security_headers_middleware.py | 13 | Security headers |
+| test_payload_limit_middleware.py | 10 | Payload size limiting |
+| test_ip_block_middleware.py | 16 | IP blocking service |
+| test_deck_routes.py | ~34 | Deck CRUD, deckbuilder, DeckCard, proxy PDF |
+| test_deck_client.py | ~30 | LibraryServiceClient deck methods |
+| test_import_routes.py | 11 | Importación CSV/XLSX |
+| test_proxy_generator.py | 13 | Motor PDF de proxies |
+| **TOTAL** | **~953** | **100% passing** |
 
 ---
 
@@ -197,8 +258,14 @@ bff/
 │   │   │   ├── health.py          # 3 endpoints
 │   │   │   ├── auth.py            # 7 endpoints
 │   │   │   ├── catalog.py         # 5 endpoints
-│   │   │   ├── library.py         # 15 endpoints
-│   │   │   └── aggregation.py    # 4 endpoints
+│   │   │   ├── library.py         # 15+ endpoints (items, locations, import)
+│   │   │   ├── deck.py            # Deck CRUD + deckbuilder + DeckCard + proxy PDF
+│   │   │   ├── search.py          # Búsqueda full-text + híbrida
+│   │   │   ├── ocr.py             # Pipeline OCR multilingual
+│   │   │   ├── rules.py           # Proxy a Rules Service
+│   │   │   ├── game.py            # Juegos y formatos
+│   │   │   ├── batch.py           # Batch operations
+│   │   │   └── aggregation.py     # 4 endpoints
 │   │   ├── websocket/
 │   │   │   ├── manager.py         # ConnectionManager, WSClient
 │   │   │   └── routes.py          # WebSocket endpoint, HTTP endpoints
@@ -206,50 +273,51 @@ bff/
 │   │   │   ├── auth.py            # JWT authentication
 │   │   │   ├── rate_limit.py      # Rate limiting
 │   │   │   ├── cache.py           # Caching layer
-│   │   │   ├── payload_limit.py   # Payload size limiting (NEW)
-│   │   │   ├── ip_block.py        # IP blocking service (NEW)
-│   │   │   └── security_headers.py # Security headers (NEW)
-│   │   └── dependencies.py       # FastAPI dependencies
+│   │   │   ├── payload_limit.py   # Payload size limiting
+│   │   │   ├── ip_block.py        # IP blocking service
+│   │   │   └── security_headers.py # Security headers
+│   │   └── dependencies.py        # FastAPI dependencies
 │   ├── db/
 │   │   ├── models.py              # SQLAlchemy models
 │   │   └── session.py             # DB session management
 │   ├── security/
 │   │   ├── jwt.py                 # JWT service
 │   │   ├── password.py            # Password hashing (bcrypt)
-│   │   └── auth_rate_limit.py     # Auth rate limiting (NEW)
+│   │   └── auth_rate_limit.py     # Auth rate limiting
 │   ├── services/
 │   │   ├── auth_service.py        # Auth business logic
 │   │   ├── base_client.py         # Base HTTP client
 │   │   ├── catalog_client.py      # Catalog service client
-│   │   ├── library_client.py      # Library service client
+│   │   ├── library_client.py      # Library service client (items, decks, DeckCard)
+│   │   ├── search_client.py       # Search service client
+│   │   ├── vector_client.py       # Vector/semantic search client
+│   │   ├── ocr_client.py          # OCR service client
+│   │   ├── rules_client.py        # Rules service client
+│   │   ├── import_service.py      # Job store + background import CSV/XLSX
+│   │   ├── query_parser.py        # Extrae filtros de queries en ES/EN
+│   │   ├── proxy_generator.py     # Motor PDF de proxies (fpdf2 + Pillow)
 │   │   └── aggregation.py         # Aggregation service
 │   ├── config.py                  # Configuration (pydantic-settings)
 │   ├── cli.py                     # CLI commands
 │   └── main.py                    # FastAPI application
 │
-├── tests/                          # 145 tests
-│   ├── conftest.py                # Shared fixtures + cleanup
-│   ├── test_health.py             # 7 tests
-│   ├── test_auth_api.py           # 17 tests
-│   ├── test_base_client.py        # 22 tests
-│   ├── test_catalog_client.py     # 14 tests
-│   ├── test_catalog_proxy.py      # 4 tests
-│   ├── test_library_client.py     # 15 tests
-│   ├── test_library_proxy.py      # 10 tests
-│   ├── test_rate_limit.py         # 10 tests (+2 memory leaks)
-│   ├── test_cache.py              # 21 tests (+3 LRU/cleanup)
-│   ├── test_aggregation.py        # 10 tests
-│   └── test_websocket.py          # 15 tests
+├── tests/                         # ~953 tests
+│   ├── conftest.py                # Shared fixtures
+│   ├── test_proxy_generator.py    # 13 tests — motor PDF proxies
+│   ├── test_deck_routes.py        # ~34 tests — Deck + DeckCard + proxy PDF
+│   ├── test_deck_client.py        # ~30 tests — LibraryServiceClient deck methods
+│   ├── test_import_routes.py      # 11 tests — importación CSV/XLSX
+│   └── ...                        # resto de suites
 │
 ├── docs/
-│   ├── 02_AUTHENTICATION.md       # Auth guide
-│   ├── 03_PHASE_4_PROXY_ROUTES.md # Proxy routes documentation
-│   ├── 04_RATE_LIMITING.md        # Rate limiting guide
-│   ├── 05_CACHING.md              # Caching guide
-│   ├── 06_AGGREGATION.md          # Aggregation guide
-│   ├── 07_PROJECT_SUMMARY.md      # This file
-│   ├── 08_WEBSOCKET.md            # WebSocket documentation
-│   └── 12_SECURITY.md             # Security guide (NEW)
+│   ├── 02_AUTHENTICATION.md
+│   ├── 03_PHASE_4_PROXY_ROUTES.md
+│   ├── 04_RATE_LIMITING.md
+│   ├── 05_CACHING.md
+│   ├── 06_AGGREGATION.md
+│   ├── 07_PROJECT_SUMMARY.md      # Este archivo
+│   ├── 08_WEBSOCKET.md
+│   └── 12_SECURITY.md
 │
 ├── pyproject.toml                 # Project configuration
 ├── .env.example                   # Environment variables template
@@ -297,42 +365,80 @@ BFF_AGGREGATION_TIMEOUT_SECONDS=5.0
 | asyncpg | >=0.29.0 | PostgreSQL driver |
 | redis | >=5.0.1 | Rate limiting & caching |
 | structlog | >=24.1.0 | Structured logging |
+| thefuzz | >=0.22.0 | Fuzzy matching para validación OCR |
+| openpyxl | >=3.1.0 | Parsing de archivos XLSX en importación |
+| fpdf2 | >=2.7.9 | Generación de PDF de proxies |
+| Pillow | >=10.0.0 | Procesamiento de imágenes para proxy PDF |
+
+---
+
+## Módulo de Proxy PDF (`services/proxy_generator.py`)
+
+### Descripción
+
+Motor de generación de PDF imprimibles con proxies de cartas TCG. Permite descargar e imprimir el mazo completo en formato A4 con tarjetas de 63×88mm (tamaño estándar TCG).
+
+### Arquitectura
+
+```
+GET /api/v1/decks/{id}/proxy-pdf
+        │
+        ▼
+LibraryServiceClient.get_deck_cards()   ← Library Service: cartas con image_uri
+        │
+        ▼
+cards_from_deck_response()              ← convierte a ProxyCard
+        │
+        ▼
+ProxyGenerator.generate()
+  ├── _fetch_images()                   ← httpx: descarga imágenes (caché en memoria)
+  │       ├── usa proxy_image_uri si existe (arte alternativo)
+  │       └── fallback a image_uri
+  └── _build_pdf()                      ← fpdf2: genera PDF
+          ├── layout 3×3 por página (A4)
+          ├── _draw_card_image()        ← imagen real
+          └── _draw_card_placeholder() ← fallback si no hay imagen
+        │
+        ▼
+Response(content=pdf_bytes, media_type="application/pdf")
+```
+
+### Parámetros del endpoint
+
+| Param | Default | Descripción |
+|-------|---------|-------------|
+| `include_sideboard` | `false` | Si incluir cartas del sideboard |
+
+### Comportamiento
+
+- Cada `DeckCard.quantity` genera N celdas en el PDF (4x Lightning Bolt = 4 celdas)
+- Si `proxy_image_uri` está seteado, usa esa imagen en lugar de `image_uri`
+- Cartas sin imagen: placeholder gris con el nombre centrado
+- Caché en memoria por sesión para no descargar la misma imagen dos veces
+- Sideboard excluido por defecto; `?include_sideboard=true` para incluirlo
+
+### Clases
+
+- **`ProxyCard`**: carta a imprimir (card_name, quantity, image_uri, proxy_image_uri, is_sideboard)
+- **`ProxyGeneratorOptions`**: opciones (include_sideboard, copies_override)
+- **`ProxyGenerator`**: motor principal, acepta `httpx.AsyncClient` opcional para tests
 
 ---
 
 ## Próximos Pasos
 
-### Fase 8: WebSocket Support ✅ COMPLETADO
-- ✅ Actualizaciones en tiempo real del dashboard
-- ✅ Notificaciones de cambios en inventario
-- ✅ Sincronización multi-cliente
-- ✅ Pub/Sub por tópicos
-- ✅ Correcciones de memory leaks y bucles infinitos
+### Completado ✅
+- Fase 8 WebSocket
+- Revisión de Seguridad
+- Deckbuilder (validate/analyze/suggest)
+- OCR multilingual pipeline
+- DeckCard CRUD (lista abstracta del mazo)
+- Proxy PDF generator
+- Importación CSV/XLSX
 
-### Revisión de Seguridad ✅ COMPLETADO
-- ✅ Rate limiting de autenticación (AuthRateLimiter)
-- ✅ Validación de contraseñas comunes y patrones
-- ✅ Headers de seguridad (HSTS, CSP, X-Frame-Options, etc.)
-- ✅ Validación de JWT Secret en producción
-- ✅ Protección DDoS (5 capas)
-- ✅ SQL Injection detection
-- ✅ IP blocking service
-
-### Mejoras WebSocket (Corto Plazo)
-- [ ] Heartbeat/pong proactivo cada 60s
-- [ ] Reconexión automática con backoff exponencial
-- [ ] Broadcast desde eventos NATS del Library/Catalog
-
-### Mejoras Futuras
-- **GraphQL** como alternativa a REST
-- **Request Batching** explícito
-- **Streaming responses** para datasets grandes
-- **Metrics avanzadas** (Prometheus)
-- **Distributed tracing** (OpenTelemetry)
-- **WebSocket mejoras**:
-  - Persistencia de mensajes (Redis streams)
-  - Rooms/canales para colaboración multi-usuario
-  - Mensajes con TTL para expiración automática
+### Pendiente
+- **Flutter Chunk 4**: rediseño Deck Detail con DeckCard
+- **Flutter Chunk 5**: pantalla ProxyGenerator (seleccionar cartas + descargar PDF)
 
 ---
 
@@ -364,9 +470,7 @@ mypy src/
 
 ---
 
-**Última actualización:** 2026-02-06
-**Tests:** ~195/~195 passing
-**Endpoints:** 37 implementados (34 HTTP + 1 WS + 2 HTTP de WebSocket)
-**Documentación:** 8 guías completas
-**Fase 8:** ✅ WebSocket Support completado con correcciones de memory leaks
-**Seguridad:** ✅ Revisión completa implementada (Rate limiting, Password strength, Security headers)
+**Última actualización:** 2026-03-15
+**Tests:** ~953/~953 passing
+**Endpoints:** ~62 implementados
+**Dependencias nuevas:** fpdf2 2.8.7, Pillow 12.1.1, openpyxl, thefuzz
