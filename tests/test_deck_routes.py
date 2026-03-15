@@ -950,3 +950,158 @@ class TestDeckbuilderRoutes:
             assert response.status_code == 502
             data = response.json()
             assert data["code"] == "SERVICE_ERROR"
+
+
+class TestDeckCardRoutes:
+    """Tests para endpoints CRUD de DeckCard (lista abstracta del mazo)."""
+
+    def _make_card_response(self, deck_id: uuid.UUID, catalog_item_id: uuid.UUID) -> dict:
+        return {
+            "id": str(uuid.uuid4()),
+            "deck_id": str(deck_id),
+            "catalog_item_id": str(catalog_item_id),
+            "preferred_print_id": None,
+            "quantity": 4,
+            "is_sideboard": False,
+            "owned_count": 2,
+            "proxy_count": 2,
+            "catalog_name": "Lightning Bolt",
+            "preferred_print_name": None,
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-01-01T00:00:00Z",
+        }
+
+    def test_add_deck_card_success(self, client):
+        """Agregar carta al mazo retorna 201 con datos de la carta."""
+        deck_id = uuid.uuid4()
+        catalog_item_id = uuid.uuid4()
+        mock_response = self._make_card_response(deck_id, catalog_item_id)
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.add_deck_card",
+            new_callable=AsyncMock,
+        ) as mock_add:
+            mock_add.return_value = mock_response
+
+            response = client.post(
+                f"/api/v1/decks/{deck_id}/cards",
+                json={
+                    "catalog_item_id": str(catalog_item_id),
+                    "quantity": 4,
+                    "is_sideboard": False,
+                },
+            )
+
+            assert response.status_code == 201
+            data = response.json()
+            assert data["catalog_item_id"] == str(catalog_item_id)
+            assert data["quantity"] == 4
+            mock_add.assert_called_once()
+
+    def test_add_deck_card_validation_error(self, client):
+        """Cantidad 0 falla validación antes de llegar al servicio."""
+        deck_id = uuid.uuid4()
+        response = client.post(
+            f"/api/v1/decks/{deck_id}/cards",
+            json={
+                "catalog_item_id": str(uuid.uuid4()),
+                "quantity": 0,  # inválido: mínimo 1
+            },
+        )
+        assert response.status_code == 422
+
+    def test_list_deck_cards_success(self, client):
+        """Listar cartas del mazo retorna lista con owned_count y proxy_count."""
+        deck_id = uuid.uuid4()
+        catalog_item_id = uuid.uuid4()
+        mock_response = {
+            "items": [self._make_card_response(deck_id, catalog_item_id)],
+            "total": 1,
+            "page": 1,
+            "limit": 100,
+        }
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_cards",
+            new_callable=AsyncMock,
+        ) as mock_list:
+            mock_list.return_value = mock_response
+
+            response = client.get(f"/api/v1/decks/{deck_id}/cards")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["total"] == 1
+            assert len(data["items"]) == 1
+            assert data["items"][0]["proxy_count"] == 2
+
+    def test_list_deck_cards_only_proxies_filter(self, client):
+        """El filtro only_proxies se pasa al cliente."""
+        deck_id = uuid.uuid4()
+        mock_response = {"items": [], "total": 0, "page": 1, "limit": 100}
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_deck_cards",
+            new_callable=AsyncMock,
+        ) as mock_list:
+            mock_list.return_value = mock_response
+
+            response = client.get(
+                f"/api/v1/decks/{deck_id}/cards",
+                params={"only_proxies": "true"},
+            )
+
+            assert response.status_code == 200
+            mock_list.assert_called_once()
+            call_kwargs = mock_list.call_args.kwargs
+            assert call_kwargs["only_proxies"] is True
+
+    def test_update_deck_card_success(self, client):
+        """Actualizar cantidad de una carta en el mazo."""
+        deck_id = uuid.uuid4()
+        card_id = uuid.uuid4()
+        catalog_item_id = uuid.uuid4()
+        mock_response = self._make_card_response(deck_id, catalog_item_id)
+        mock_response["quantity"] = 2
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.update_deck_card",
+            new_callable=AsyncMock,
+        ) as mock_update:
+            mock_update.return_value = mock_response
+
+            response = client.patch(
+                f"/api/v1/decks/{deck_id}/cards/{card_id}",
+                json={"quantity": 2},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["quantity"] == 2
+            mock_update.assert_called_once()
+
+    def test_delete_deck_card_success(self, client):
+        """Eliminar carta del mazo retorna 204."""
+        deck_id = uuid.uuid4()
+        card_id = uuid.uuid4()
+
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.delete_deck_card",
+            new_callable=AsyncMock,
+        ) as mock_delete:
+            mock_delete.return_value = None
+
+            response = client.delete(f"/api/v1/decks/{deck_id}/cards/{card_id}")
+
+            assert response.status_code == 204
+            mock_delete.assert_called_once()
+
+    def test_add_deck_card_unauthorized(self, test_app):
+        """Sin auth retorna 401."""
+        deck_id = uuid.uuid4()
+        with TestClient(test_app) as unauth_client:
+            response = unauth_client.post(
+                f"/api/v1/decks/{deck_id}/cards",
+                json={"catalog_item_id": str(uuid.uuid4()), "quantity": 1},
+            )
+            assert response.status_code == 401
