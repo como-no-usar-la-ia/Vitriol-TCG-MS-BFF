@@ -10,19 +10,23 @@ import asyncio
 import json
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.websocket.manager import get_connection_manager, WSClient
 from bff_service.config import get_settings
+from bff_service.security.jwt import JWTService
 
 logger = get_logger(__name__)
 router = APIRouter()
 
 # Maximum time to wait for a message from client (prevents infinite blocking)
 WS_RECEIVE_TIMEOUT = 300  # 5 minutes
+
+# Tiempo máximo para recibir el primer mensaje de autenticación
+WS_AUTH_TIMEOUT = 5  # segundos
 
 
 # ================================================================================
@@ -56,57 +60,72 @@ class WSBroadcast(BaseModel):
 
 
 @router.websocket("/ws")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    token: str = Query(..., description="JWT access token"),
-) -> None:
+async def websocket_endpoint(websocket: WebSocket) -> None:
     """Main WebSocket endpoint for real-time updates.
 
-    Connects using JWT token for authentication and supports:
-    - Receiving server broadcasts
-    - Sending messages to other clients of the same user
-    - Subscribing to specific topics
+    Autentica via primer mensaje después de conectar:
+      {"type": "auth", "token": "<JWT>"}
+
+    Si no llega el mensaje auth en 5s, o el token es inválido,
+    la conexión se cierra con código 1008.
 
     Message types from server:
-    - `connected`: Connection established
+    - `connected`: Conexión registrada en el manager
+    - `welcome`: Autenticación exitosa
     - `dashboard_update`: Dashboard data changed
     - `inventory_update`: Inventory item changed
     - `location_update`: Location changed
     - `user_message`: Message from another client
 
     Message types from client:
+    - `auth`: Primer mensaje — autenticación (__REDACTADO_AUTH__)
     - `subscribe`: Subscribe to a topic
     - `unsubscribe`: Unsubscribe from a topic
     - `broadcast`: Send message to other clients (same user)
 
     Args:
         websocket: WebSocket connection
-        token: JWT access token for authentication
     """
     manager = get_connection_manager(get_settings())
     client = None
 
     try:
-        # Authenticate user from token
-        from bff_service.security.jwt import JWTService
+        # Aceptar conexión primero (necesario para poder recibir mensajes)
+        await websocket.accept()
 
+        # Esperar primer mensaje de autenticación
+        try:
+            raw = await asyncio.wait_for(
+                websocket.receive_text(),
+                timeout=WS_AUTH_TIMEOUT,
+            )
+            auth_msg = json.loads(raw)
+        except (asyncio.TimeoutError, json.JSONDecodeError):
+            await websocket.close(code=1008, reason="Authentication required")
+            return
+
+        if auth_msg.get("type") != "auth" or not auth_msg.get("token"):
+            await websocket.close(code=1008, reason="Authentication required")
+            return
+
+        # Validar token
         jwt_service = JWTService()
         try:
-            payload = jwt_service.decode_token(token)
+            payload = jwt_service.decode_token(auth_msg["token"])
             user = CurrentUser(
                 user_id=payload.sub,
                 tenant_id=payload.tenant_id,
                 email=payload.email,
                 role=payload.role,
             )
-        except Exception as e:
-            await websocket.close(code=1008, reason=f"Invalid token: {str(e)}")
+        except Exception:
+            await websocket.close(code=1008, reason="Invalid token")
             return
 
-        # Accept connection
+        # Registrar conexión (accept() ya fue llamado arriba)
         client = await manager.connect(websocket, user)
 
-        # Send user-specific initial state
+        # Enviar estado inicial del usuario
         await client.send(
             {
                 "type": "welcome",

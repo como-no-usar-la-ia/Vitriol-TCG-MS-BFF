@@ -287,9 +287,6 @@ class ConnectionManager:
         Returns:
             WSClient instance
         """
-        # Accept connection
-        await websocket.accept()
-
         # Create client instance
         client_id = str(uuid4())
         now = time.time()

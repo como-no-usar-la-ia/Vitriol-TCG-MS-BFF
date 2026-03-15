@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser
@@ -847,3 +847,81 @@ class TestConnectionManagerCleanup:
         for i in range(3):
             if f"topic_{i}" in manager._topic_subscriptions:
                 assert len(manager._topic_subscriptions[f"topic_{i}"]) == 0
+
+
+# ================================================================================
+# WebSocket Endpoint Auth Tests
+# ================================================================================
+
+
+class TestWebSocketEndpointAuth:
+    """Tests para la autenticación del endpoint WebSocket via primer mensaje."""
+
+    @pytest.fixture
+    def test_app(self):
+        """Crea una app FastAPI mínima con el router WebSocket."""
+        from fastapi import FastAPI
+        from bff_service.api.websocket.routes import router as ws_router
+
+        app = FastAPI()
+        app.include_router(ws_router, prefix="/api/v1")
+        return app
+
+    @pytest.fixture
+    def ws_client(self, test_app, reset_manager):
+        """TestClient con el router WebSocket."""
+        from starlette.testclient import TestClient
+
+        return TestClient(test_app, raise_server_exceptions=False)
+
+    def test_auth_invalid_json_closes_1008(self, ws_client) -> None:
+        """JSON inválido como primer mensaje → close(1008)."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/ws") as ws:
+                ws.send_text("not-valid-json")
+                ws.receive_text()
+        assert exc_info.value.code == 1008
+
+    def test_auth_wrong_type_closes_1008(self, ws_client) -> None:
+        """Auth message con type incorrecto → close(1008)."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/ws") as ws:
+                ws.send_json({"type": "ping", "token": "__REDACTADO_TOKEN__"})
+                ws.receive_text()
+        assert exc_info.value.code == 1008
+
+    def test_auth_missing_token_closes_1008(self, ws_client) -> None:
+        """Auth message sin campo token → close(1008)."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/ws") as ws:
+                ws.send_json({"type": "auth"})
+                ws.receive_text()
+        assert exc_info.value.code == 1008
+
+    def test_auth_invalid_token_closes_1008(self, ws_client) -> None:
+        """Auth message con JWT inválido → close(1008)."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/ws") as ws:
+                ws.send_json({"type": "auth", "token": "invalid_jwt_token_xyz"})
+                ws.receive_text()
+        assert exc_info.value.code == 1008
+
+    def test_auth_valid_token_connects(self, ws_client) -> None:
+        """Auth message con token válido → recibe 'connected' + 'welcome'."""
+        mock_payload = MagicMock(
+            sub=UUID("00000000-0000-0000-0000-000000000001"),
+            tenant_id=UUID("00000000-0000-0000-0000-000000000001"),
+            email="test@example.com",
+            role="user",
+        )
+
+        with patch("bff_service.api.websocket.routes.JWTService") as mock_jwt_class:
+            mock_jwt_class.return_value.decode_token.return_value = mock_payload
+
+            with ws_client.websocket_connect("/api/v1/ws") as ws:
+                ws.send_json({"type": "auth", "token": "__REDACTADO_AUTHORIZATION_DE_MICROSERVICES_BFF__"})
+                msg1 = ws.receive_json()
+                msg2 = ws.receive_json()
+
+        assert msg1["type"] == "connected"
+        assert msg2["type"] == "welcome"
