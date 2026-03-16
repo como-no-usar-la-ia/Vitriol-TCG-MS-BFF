@@ -25,7 +25,7 @@ COPY microservices/bff/pyproject.toml /tmp/pyproject.toml
 # Note: uvicorn[standard] includes websockets for WebSocket support
 RUN pip install --no-cache-dir fastapi uvicorn[standard] httpx pydantic pydantic-settings python-dotenv email-validator pyjwt bcrypt python-multipart sqlalchemy asyncpg redis prometheus-client structlog \
     opentelemetry-api opentelemetry-sdk opentelemetry-instrumentation-fastapi opentelemetry-instrumentation-httpx opentelemetry-exporter-otlp \
-    pyroscope-io thefuzz
+    pyroscope-io thefuzz fpdf2 openpyxl
 
 # Set PYTHONPATH
 ENV PYTHONPATH=/app
