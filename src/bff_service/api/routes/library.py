@@ -52,6 +52,7 @@ class LibraryItemResponse(BaseModel):
     deck_id: str | None = None
     deck_name: str | None = None
     deck_location_name: str | None = None
+    is_sideboard: bool = False
     created_at: str
     updated_at: str
 
