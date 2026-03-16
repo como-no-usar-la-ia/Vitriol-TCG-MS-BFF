@@ -141,6 +141,7 @@ class ProxyGenerator:
             # Nueva página cada CARDS_PER_PAGE cartas
             if i % CARDS_PER_PAGE == 0:
                 pdf.add_page()
+                self._draw_watermark(pdf)
 
             # Posición en la grilla
             pos_in_page = i % CARDS_PER_PAGE
@@ -212,6 +213,14 @@ class ProxyGenerator:
         pdf.set_text_color(30, 30, 30)
         pdf.set_xy(x + 2, y + CARD_HEIGHT_MM / 2 - 5)
         pdf.multi_cell(w=CARD_WIDTH_MM - 4, h=5, text=card.card_name, align="C")
+
+    def _draw_watermark(self, pdf: FPDF) -> None:
+        """Dibuja la marca de agua 'Vitriol TCG' en el pie de página."""
+        pdf.set_font("Helvetica", style="I", size=7)
+        pdf.set_text_color(180, 180, 180)
+        pdf.set_xy(0, 290)
+        pdf.cell(210, 5, "Vitriol TCG", align="C")
+        pdf.set_text_color(0, 0, 0)
 
     def _generate_empty_pdf(self) -> bytes:
         """Genera un PDF vacío cuando no hay cartas."""
