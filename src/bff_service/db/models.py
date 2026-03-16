@@ -83,6 +83,9 @@ class AuthUser(Base):
     role: Mapped[str] = mapped_column(
         String(50), nullable=False, default="user"
     )
+    avatar_id: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="mercury"
+    )
 
     # Account status
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

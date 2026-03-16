@@ -150,6 +150,9 @@ class TokenResponse(BaseModel):
     expires_in: int
 
 
+_VALID_AVATAR_IDS = frozenset({"mercury", "sulfur", "fire", "night", "alembic", "air"})
+
+
 class UserResponse(BaseModel):
     """Response schema for user data."""
 
@@ -159,12 +162,34 @@ class UserResponse(BaseModel):
     email: str
     full_name: str | None
     role: str
+    avatar_id: str
     is_active: bool
     is_verified: bool
     created_at: datetime
     last_login_at: datetime | None
 
     model_config = {"from_attributes": True}
+
+
+class UpdateProfileRequest(BaseModel):
+    """Request schema for updating user profile."""
+
+    full_name: str | None = Field(None, max_length=255)
+    avatar_id: str | None = Field(None)
+
+    @field_validator("avatar_id")
+    @classmethod
+    def validate_avatar_id(cls, v: str | None) -> str | None:
+        if v is not None and v not in _VALID_AVATAR_IDS:
+            raise ValueError(f"Avatar inválido. Opciones: {sorted(_VALID_AVATAR_IDS)}")
+        return v
+
+
+class UserStatsResponse(BaseModel):
+    """Response schema for user collection statistics."""
+
+    total_items: int
+    total_cards: int
 
 
 class ErrorResponse(BaseModel):
@@ -624,4 +649,92 @@ async def get_me(
         )
 
     return db_user
+
+
+@router.put(
+    "/profile",
+    response_model=UserResponse,
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        404: {"model": ErrorResponse, "description": "User not found"},
+    },
+    tags=["Authentication"],
+)
+async def update_profile(
+    request_data: UpdateProfileRequest,
+    user: AuthCurrentUser,
+    db_session: DbSession,
+) -> AuthUser:
+    """Update user profile (full_name, avatar_id).
+
+    Args:
+        request_data: Profile update data
+        user: Current authenticated user
+        db_session: Database session
+
+    Returns:
+        Updated user data
+
+    Raises:
+        401: If not authenticated
+        404: If user not found
+    """
+    from datetime import UTC, datetime
+
+    result = await db_session.execute(
+        select(AuthUser).where(AuthUser.user_id == UUID(user.user_id))
+    )
+    db_user = result.scalar_one_or_none()
+
+    if not db_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "User not found", "code": "user_not_found"},
+        )
+
+    if request_data.full_name is not None:
+        db_user.full_name = request_data.full_name
+    if request_data.avatar_id is not None:
+        db_user.avatar_id = request_data.avatar_id
+
+    db_user.updated_at = datetime.now(UTC)
+    await db_session.flush()
+
+    return db_user
+
+
+@router.get(
+    "/stats",
+    response_model=UserStatsResponse,
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+    },
+    tags=["Authentication"],
+)
+async def get_user_stats(
+    user: AuthCurrentUser,
+) -> UserStatsResponse:
+    """Get user collection statistics for alchemical title computation.
+
+    Args:
+        user: Current authenticated user
+
+    Returns:
+        Collection statistics (total_items, total_cards)
+    """
+    from bff_service.services.library_client import LibraryServiceClient
+
+    client = LibraryServiceClient()
+    try:
+        stats = await client.get_stats(
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+        return UserStatsResponse(
+            total_items=stats.get("total_items", 0),
+            total_cards=stats.get("total_cards", 0),
+        )
+    except Exception:
+        # Si el servicio no está disponible, retornar ceros sin romper el perfil
+        return UserStatsResponse(total_items=0, total_cards=0)
 
