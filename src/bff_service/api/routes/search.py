@@ -111,6 +111,9 @@ class HybridSearchResult(BaseModel):
     type_line: str | None = None
     mana_cost: str | None = None
     image_uri: str | None = None
+    oracle_text: str | None = None
+    colors: list[str] | None = None
+    cmc: float | None = None
     hybrid_score: float = Field(..., description="Combined score (0-1)")
     fulltext_score: float | None = Field(None, description="Normalized full-text score (0-1)")
     semantic_score: float | None = Field(None, description="Semantic similarity (0-1)")
@@ -858,6 +861,30 @@ async def search_hybrid(
 
         combined_results: dict[str, HybridSearchResult] = {}
 
+        def _build_result(item: dict, canonical: str, ft_score: float,
+                          sem_score: float, source: str, hybrid_score: float) -> HybridSearchResult:
+            return HybridSearchResult(
+                id=item.get("id"),
+                canonical_name=canonical,
+                set_code=item.get("set_code"),
+                collector_number=item.get("collector_number"),
+                rarity=item.get("rarity"),
+                type_line=item.get("type_line"),
+                mana_cost=item.get("mana_cost"),
+                image_uri=item.get("image_uri"),
+                oracle_text=item.get("oracle_text"),
+                colors=item.get("colors"),
+                cmc=item.get("cmc"),
+                hybrid_score=round(hybrid_score, 4),
+                fulltext_score=round(ft_score, 4) if ft_score > 0 else None,
+                semantic_score=round(sem_score, 4) if sem_score > 0 else None,
+                source=source,
+            )
+
+        # Resultados solo de una fuente usan un piso mínimo de 0.7x su score
+        # para no quedar artificialmente por debajo de resultados híbridos débiles.
+        SINGLE_SOURCE_FLOOR = 0.7
+
         # Add full-text results
         for canonical, item in fulltext_map.items():
             ft_score = item.get("normalized_score", 0.0)
@@ -867,22 +894,11 @@ async def search_hybrid(
                 hybrid_score = ft_weight * ft_score + sem_weight * sem_score
                 source = "hybrid"
             else:
-                hybrid_score = ft_score * ft_weight
+                hybrid_score = max(ft_score * ft_weight, ft_score * SINGLE_SOURCE_FLOOR)
                 source = "fulltext"
 
-            combined_results[canonical] = HybridSearchResult(
-                id=item.get("id"),
-                canonical_name=canonical,
-                set_code=item.get("set_code"),
-                collector_number=item.get("collector_number"),
-                rarity=item.get("rarity"),
-                type_line=item.get("type_line"),
-                mana_cost=item.get("mana_cost"),
-                image_uri=item.get("image_uri"),
-                hybrid_score=round(hybrid_score, 4),
-                fulltext_score=round(ft_score, 4),
-                semantic_score=round(sem_score, 4) if sem_score > 0 else None,
-                source=source,
+            combined_results[canonical] = _build_result(
+                item, canonical, ft_score, sem_score, source, hybrid_score,
             )
 
         # Add semantic-only results
@@ -891,21 +907,10 @@ async def search_hybrid(
                 continue
 
             sem_score = item.get("normalized_score", 0.0)
-            hybrid_score = sem_score * sem_weight
+            hybrid_score = max(sem_score * sem_weight, sem_score * SINGLE_SOURCE_FLOOR)
 
-            combined_results[canonical] = HybridSearchResult(
-                id=item.get("id"),
-                canonical_name=canonical,
-                set_code=item.get("set_code"),
-                collector_number=item.get("collector_number"),
-                rarity=item.get("rarity"),
-                type_line=item.get("type_line"),
-                mana_cost=item.get("mana_cost"),
-                image_uri=item.get("image_uri"),
-                hybrid_score=round(hybrid_score, 4),
-                fulltext_score=None,
-                semantic_score=round(sem_score, 4),
-                source="semantic",
+            combined_results[canonical] = _build_result(
+                item, canonical, 0.0, sem_score, "semantic", hybrid_score,
             )
 
         # 6. Apply filter-based re-ranking boost
@@ -947,10 +952,10 @@ def _apply_filter_boost(
     results: dict[str, HybridSearchResult],
     filters: dict[str, Any],
 ) -> dict[str, HybridSearchResult]:
-    """Apply score boost to results that match all filters.
+    """Apply score boost to results that match extracted filters.
 
-    Results that match the requested color, type, and CMC filters
-    get a significant boost (0.15) to their hybrid_score.
+    Boosts cartas que matchean tipo (+0.12) y rango de CMC (+0.08).
+    Usa el campo cmc real del resultado en vez de contar símbolos de mana.
     """
     for canonical, result in results.items():
         boost = 0.0
@@ -958,19 +963,20 @@ def _apply_filter_boost(
         # Card type match boost
         if filters.get("card_type") and result.type_line:
             requested_type = filters["card_type"].lower()
-            type_line_lower = result.type_line.lower()
-            if requested_type in type_line_lower:
-                boost += 0.10
+            if requested_type in result.type_line.lower():
+                boost += 0.12
 
-        # CMC range match boost (inferred from mana_cost)
+        # CMC range match boost (usa cmc real, no count de símbolos)
         if filters.get("min_cmc") is not None or filters.get("max_cmc") is not None:
-            if result.mana_cost:
-                # Count mana symbols as a rough CMC estimate
-                mana_count = result.mana_cost.count("{")
-                if filters.get("min_cmc") and mana_count >= filters["min_cmc"]:
-                    boost += 0.03
-                if filters.get("max_cmc") and mana_count <= filters["max_cmc"]:
-                    boost += 0.02
+            cmc = result.cmc
+            if cmc is not None:
+                in_range = True
+                if filters.get("min_cmc") is not None and cmc < filters["min_cmc"]:
+                    in_range = False
+                if filters.get("max_cmc") is not None and cmc > filters["max_cmc"]:
+                    in_range = False
+                if in_range:
+                    boost += 0.08
 
         # Apply boost (capped at 1.0)
         if boost > 0:
