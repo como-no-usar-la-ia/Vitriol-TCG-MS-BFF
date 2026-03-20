@@ -4,9 +4,12 @@ Provides endpoints for user registration, login, token refresh, logout,
 password changes, and getting current user info.
 """
 
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -330,7 +333,7 @@ async def register(
                 to_email=user.email, token=token
             )
         except Exception:
-            pass  # El registro no falla si el email no se puede enviar
+            logger.error("Error enviando email de verificación a %s", user.email, exc_info=True)
 
         return user  # type: ignore[return-value]
     except UserAlreadyExistsError as e:
@@ -817,7 +820,7 @@ async def forgot_password(
         try:
             await email_svc.send_password_reset(to_email=user.email, token=token)
         except Exception:
-            pass  # No revelar fallo de email al cliente
+            logger.error("Error enviando email de reset de contraseña a %s", user.email, exc_info=True)
 
     return {"message": "Si el email existe, recibirás un link para restablecer tu contraseña."}
 
@@ -967,7 +970,7 @@ async def resend_verification(
         try:
             await email_svc.send_email_verification(to_email=user.email, token=token)
         except Exception:
-            pass
+            logger.error("Error reenviando email de verificación a %s", user.email, exc_info=True)
 
     return {"message": "Si el email existe y no está verificado, recibirás un nuevo link."}
 
