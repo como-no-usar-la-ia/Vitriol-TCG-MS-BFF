@@ -57,6 +57,7 @@ class TestImportPreviewCSV:
         assert data["detected_mapping"]["condition"] == "Condition"
         assert data["total_rows"] == 2
         assert len(data["sample_rows"]) == 2
+        assert len(data["all_rows"]) == 2
 
     def test_import_preview_limits_sample_to_5_rows(self, client: TestClient) -> None:
         header = "Name,Qty\n"
@@ -70,6 +71,25 @@ class TestImportPreviewCSV:
         data = response.json()
         assert data["total_rows"] == 10
         assert len(data["sample_rows"]) == 5
+        # all_rows contiene las 10 filas completas para el import
+        assert len(data["all_rows"]) == 10
+
+    def test_import_preview_all_rows_contains_full_data(self, client: TestClient) -> None:
+        """all_rows debe contener todas las filas, no solo la muestra."""
+        header = "Name,Qty\n"
+        rows = "".join(f"Card {i},1\n" for i in range(20))
+        csv_content = (header + rows).encode()
+        response = client.post(
+            "/api/v1/library/import/preview",
+            files={"file": ("cards.csv", io.BytesIO(csv_content), "text/csv")},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_rows"] == 20
+        assert len(data["sample_rows"]) == 5       # solo 5 para mostrar
+        assert len(data["all_rows"]) == 20         # todas para importar
+        # las primeras 5 de all_rows coinciden con sample_rows
+        assert data["all_rows"][:5] == data["sample_rows"]
 
     def test_import_preview_rejects_over_1000_rows(self, client: TestClient) -> None:
         header = "Name,Qty\n"

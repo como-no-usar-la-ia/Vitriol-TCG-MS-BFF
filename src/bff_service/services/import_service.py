@@ -4,7 +4,6 @@ Maneja el job store en memoria y el procesamiento asíncrono de filas CSV/XLSX
 resolviéndolas contra el catálogo y agregándolas a la librería del usuario.
 """
 
-import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -108,6 +107,7 @@ async def start_import(
     condition_col = column_mapping.get("condition")
     language_col = column_mapping.get("language")
     foil_col = column_mapping.get("foil")
+    set_col = column_mapping.get("set")  # set code para desambiguación futura
 
     batch: list[dict[str, Any]] = []
 
@@ -167,6 +167,7 @@ async def start_import(
             language = str(row.get(language_col) or "").strip().lower() or "en"
             foil_raw = str(row.get(foil_col) or "").strip().lower() if foil_col else ""
             is_foil = foil_raw in ("true", "1", "yes", "sí", "si", "foil")
+            set_code = str(row.get(set_col) or "").strip().upper() if set_col else None
 
             item: dict[str, Any] = {
                 "catalog_card_id": catalog_id,
@@ -179,6 +180,8 @@ async def start_import(
                 item["location_id"] = location_id
             if deck_id:
                 item["deck_id"] = deck_id
+            if set_code:
+                item["set_code"] = set_code
 
             batch.append(item)
             job.processed += 1

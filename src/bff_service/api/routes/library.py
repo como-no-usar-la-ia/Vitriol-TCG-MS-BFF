@@ -996,7 +996,8 @@ class ImportPreviewResponse(BaseModel):
 
     columns: list[str]
     detected_mapping: dict[str, str | None]
-    sample_rows: list[dict[str, Any]]
+    sample_rows: list[dict[str, Any]]  # Primeras 5 filas para mostrar en UI
+    all_rows: list[dict[str, Any]]     # Todas las filas para enviar al importar
     total_rows: int
 
 
@@ -1054,12 +1055,12 @@ async def import_preview(
         )
 
     detected_mapping = _detect_column_mapping(columns)
-    sample_rows = rows[:5]
 
     return ImportPreviewResponse(
         columns=columns,
         detected_mapping=detected_mapping,
-        sample_rows=sample_rows,
+        sample_rows=rows[:5],
+        all_rows=rows,
         total_rows=len(rows),
     )
 
@@ -1133,24 +1134,29 @@ async def import_start(
     job_id = job.job_id
 
     connection_manager = get_connection_manager()
-    library_client = LibraryServiceClient()
-    search_client = SearchServiceClient()
 
-    asyncio.create_task(
-        import_service.start_import(
-            job_id=job_id,
-            user_id=user_id_str,
-            tenant_id=tenant_id_str,
-            library_id=user_id_str,  # library es por usuario, el cliente usa auth headers
-            rows=request_data.rows,
-            column_mapping=request_data.column_mapping,
-            location_id=request_data.location_id,
-            deck_id=request_data.deck_id,
-            connection_manager=connection_manager,
-            search_client=search_client,
-            library_client=library_client,
-        )
-    )
+    async def _run_import() -> None:
+        library_client = LibraryServiceClient()
+        search_client = SearchServiceClient()
+        try:
+            await import_service.start_import(
+                job_id=job_id,
+                user_id=user_id_str,
+                tenant_id=tenant_id_str,
+                library_id=user_id_str,  # library es por usuario, el cliente usa auth headers
+                rows=request_data.rows,
+                column_mapping=request_data.column_mapping,
+                location_id=request_data.location_id,
+                deck_id=request_data.deck_id,
+                connection_manager=connection_manager,
+                search_client=search_client,
+                library_client=library_client,
+            )
+        finally:
+            await library_client.close()
+            await search_client.close()
+
+    asyncio.create_task(_run_import())
 
     return ImportStartResponse(job_id=job_id, status="pending", total=len(request_data.rows))
 
