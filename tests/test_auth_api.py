@@ -649,3 +649,121 @@ def test_change_password_weak_new(client: TestClient, test_user_data):
     response = client.post("/api/v1/auth/change-password", json=password_data, headers=headers)
 
     assert response.status_code == 422
+
+
+# ================================================================================
+# Tests: Device Sessions
+# ================================================================================
+
+
+def test_list_devices_returns_active_sessions(client: TestClient, test_user_data):
+    """Test que GET /devices retorna las sesiones activas después del login."""
+    client.post("/api/v1/auth/register", json=test_user_data)
+
+    login_data = {"email": test_user_data["email"], "password": test_user_data["password"]}
+    tokens = client.post("/api/v1/auth/login", json=login_data).json()
+
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    response = client.get("/api/v1/auth/devices", headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert isinstance(data, list)
+    assert len(data) >= 1
+    assert "id" in data[0]
+    assert "created_at" in data[0]
+
+
+def test_list_devices_excludes_revoked(client: TestClient, test_user_data):
+    """Test que las sesiones revocadas no aparecen en la lista."""
+    client.post("/api/v1/auth/register", json=test_user_data)
+
+    login_data = {"email": test_user_data["email"], "password": test_user_data["password"]}
+    tokens = client.post("/api/v1/auth/login", json=login_data).json()
+
+    # Logout revoca el refresh token
+    client.post("/api/v1/auth/logout", json={"refresh_token": tokens["refresh_token"]})
+
+    # Nuevo login → nueva sesión activa
+    tokens2 = client.post("/api/v1/auth/login", json=login_data).json()
+
+    headers = {"Authorization": f"Bearer {tokens2['access_token']}"}
+    response = client.get("/api/v1/auth/devices", headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    # Solo la sesión nueva debe estar activa
+    assert len(data) == 1
+
+
+def test_list_devices_unauthorized(client: TestClient):
+    """Test que GET /devices sin auth retorna 401."""
+    response = client.get("/api/v1/auth/devices")
+    assert response.status_code == 401
+
+
+def test_revoke_device_success(client: TestClient, test_user_data):
+    """Test que DELETE /devices/{id} revoca la sesión correctamente."""
+    client.post("/api/v1/auth/register", json=test_user_data)
+
+    login_data = {"email": test_user_data["email"], "password": test_user_data["password"]}
+    tokens = client.post("/api/v1/auth/login", json=login_data).json()
+
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    # Obtener ID de la sesión
+    devices = client.get("/api/v1/auth/devices", headers=headers).json()
+    device_id = devices[0]["id"]
+
+    # Revocar
+    response = client.delete(f"/api/v1/auth/devices/{device_id}", headers=headers)
+    assert response.status_code == 204
+
+    # La sesión ya no debe aparecer en la lista
+    devices_after = client.get("/api/v1/auth/devices", headers=headers).json()
+    assert len(devices_after) == 0
+
+
+def test_revoke_device_not_found(client: TestClient, test_user_data):
+    """Test que DELETE /devices/{id} con ID inexistente retorna 404."""
+    import uuid
+
+    client.post("/api/v1/auth/register", json=test_user_data)
+
+    login_data = {"email": test_user_data["email"], "password": test_user_data["password"]}
+    tokens = client.post("/api/v1/auth/login", json=login_data).json()
+
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    response = client.delete(f"/api/v1/auth/devices/{uuid.uuid4()}", headers=headers)
+    assert response.status_code == 404
+
+
+def test_revoke_device_wrong_user(client: TestClient, test_user_data):
+    """Test que DELETE /devices/{id} con sesión de otro usuario retorna 404."""
+    import time
+
+    # Usuario A
+    client.post("/api/v1/auth/register", json=test_user_data)
+    tokens_a = client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user_data["email"], "password": test_user_data["password"]},
+    ).json()
+
+    # Usuario B
+    ts = int(time.time() * 1000)
+    user_b = {"email": f"userb-{ts}@example.com", "password": "__REDACTADO_PASSWORD__", "full_name": "User B"}
+    client.post("/api/v1/auth/register", json=user_b)
+    tokens_b = client.post(
+        "/api/v1/auth/login",
+        json={"email": user_b["email"], "password": user_b["password"]},
+    ).json()
+
+    # Obtener sesión de B
+    headers_b = {"Authorization": f"Bearer {tokens_b['access_token']}"}
+    devices_b = client.get("/api/v1/auth/devices", headers=headers_b).json()
+    device_b_id = devices_b[0]["id"]
+
+    # A intenta revocar sesión de B → 404 (no revela que existe)
+    headers_a = {"Authorization": f"Bearer {tokens_a['access_token']}"}
+    response = client.delete(f"/api/v1/auth/devices/{device_b_id}", headers=headers_a)
+    assert response.status_code == 404
