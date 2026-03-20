@@ -114,6 +114,43 @@ class AuthUser(Base):
     )
 
 
+class TokenType(str, Enum):
+    """Tipos de one-time tokens."""
+
+    PASSWORD_RESET = "password_reset"
+    EMAIL_VERIFICATION = "email_verification"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class AuthOneTimeToken(Base):
+    """Tokens de un solo uso para reset de contraseña y verificación de email.
+
+    Maps to: auth_one_time_token
+    """
+
+    __tablename__ = "auth_one_time_token"
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("auth_user.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    token_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    user: Mapped["AuthUser"] = relationship("AuthUser")
+
+
 class AuthRefreshToken(Base):
     """Refresh tokens for JWT rotation with device tracking.
 
