@@ -22,13 +22,9 @@ from bff_service.api.dependencies import (
     CurrentUser,
     DbSession,
 )
+from bff_service.db.models import AuthRefreshToken, AuthUser
 from bff_service.observability.logging_config import log_audit_event
 from bff_service.security.jwt import JWTService
-from mtcg_common.security.password_strength import (
-    get_error_message,
-    validate_password as validate_password_strength,
-)
-from bff_service.db.models import AuthUser
 from bff_service.services.audit_service import AuditService
 from bff_service.services.auth_service import (
     AuthError,
@@ -37,6 +33,10 @@ from bff_service.services.auth_service import (
     InvalidTokenError,
     UserAlreadyExistsError,
     UserInactiveError,
+)
+from mtcg_common.security.password_strength import (
+    get_error_message,
+    validate_password as validate_password_strength,
 )
 
 router = APIRouter()
@@ -190,6 +190,19 @@ class UserStatsResponse(BaseModel):
 
     total_items: int
     total_cards: int
+
+
+class DeviceResponse(BaseModel):
+    """Response schema for an active session/device."""
+
+    id: UUID
+    device_info: str | None
+    last_used_at: datetime | None
+    last_used_ip: str | None
+    last_used_user_agent: str | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class ErrorResponse(BaseModel):
@@ -701,6 +714,98 @@ async def update_profile(
     await db_session.flush()
 
     return db_user
+
+
+@router.get(
+    "/devices",
+    response_model=list[DeviceResponse],
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+    },
+    tags=["Authentication"],
+)
+async def list_devices(
+    user: AuthCurrentUser,
+    db_session: DbSession,
+) -> list[AuthRefreshToken]:
+    """Lista las sesiones activas del usuario autenticado.
+
+    Retorna todos los refresh tokens no revocados y no expirados,
+    ordenados por último uso descendente.
+    """
+    result = await db_session.execute(
+        select(AuthUser).where(AuthUser.user_id == UUID(user.user_id))
+    )
+    db_user = result.scalar_one_or_none()
+
+    if not db_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "User not found", "code": "user_not_found"},
+        )
+
+    now = datetime.now(UTC)
+    tokens_result = await db_session.execute(
+        select(AuthRefreshToken)
+        .where(
+            AuthRefreshToken.user_id == db_user.id,
+            AuthRefreshToken.is_revoked == False,  # noqa: E712
+            AuthRefreshToken.expires_at > now,
+        )
+        .order_by(AuthRefreshToken.last_used_at.desc())
+    )
+    return list(tokens_result.scalars().all())
+
+
+@router.delete(
+    "/devices/{device_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        404: {"model": ErrorResponse, "description": "Session not found"},
+    },
+    tags=["Authentication"],
+)
+async def revoke_device(
+    device_id: UUID,
+    user: AuthCurrentUser,
+    db_session: DbSession,
+) -> None:
+    """Revoca una sesión específica por ID.
+
+    Solo permite revocar sesiones propias del usuario autenticado.
+    Retorna 404 tanto si no existe como si pertenece a otro usuario
+    (para no revelar información de otros usuarios).
+    """
+    result = await db_session.execute(
+        select(AuthUser).where(AuthUser.user_id == UUID(user.user_id))
+    )
+    db_user = result.scalar_one_or_none()
+
+    if not db_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "Session not found", "code": "session_not_found"},
+        )
+
+    token_result = await db_session.execute(
+        select(AuthRefreshToken).where(
+            AuthRefreshToken.id == device_id,
+            AuthRefreshToken.user_id == db_user.id,
+            AuthRefreshToken.is_revoked == False,  # noqa: E712
+        )
+    )
+    token = token_result.scalar_one_or_none()
+
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "Session not found", "code": "session_not_found"},
+        )
+
+    token.is_revoked = True
+    token.revoked_at = datetime.now(UTC)
+    await db_session.flush()
 
 
 @router.get(
