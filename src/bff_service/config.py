@@ -321,6 +321,40 @@ class Settings(BaseServiceSettings):
         description="Auth lockout duration in seconds (default 3600 = 1 hour)",
     )
 
+    # Email - reads from EMAIL_* env vars
+    email_provider: str = Field(
+        default_factory=lambda: os.environ.get("EMAIL_PROVIDER", "smtp"),
+        description="Email provider: smtp (Mailpit) o resend",
+    )
+    email_from: str = Field(
+        default_factory=lambda: os.environ.get("EMAIL_FROM", "correo-redactado@example.invalid"),
+        description="Dirección remitente de los emails",
+    )
+    email_smtp_host: str = Field(
+        default_factory=lambda: os.environ.get("EMAIL_SMTP_HOST", "localhost"),
+        description="Host SMTP (Mailpit en dev)",
+    )
+    email_smtp_port: int = Field(
+        default_factory=lambda: int(os.environ.get("EMAIL_SMTP_PORT", "1025")),
+        description="Puerto SMTP (1025 para Mailpit)",
+    )
+    resend_api_key: str = Field(
+        default_factory=lambda: os.environ.get("RESEND_API_KEY", ""),
+        description="API key de Resend (solo EMAIL_PROVIDER=resend)",
+    )
+    frontend_base_url: str = Field(
+        default_factory=lambda: os.environ.get("FRONTEND_BASE_URL", "http://localhost:3000"),
+        description="URL base del frontend SvelteKit para links en emails",
+    )
+    password_reset_token_expire_minutes: int = Field(
+        default=30,
+        description="Minutos de validez del token de reset de contraseña",
+    )
+    email_verification_token_expire_hours: int = Field(
+        default=48,
+        description="Horas de validez del token de verificación de email",
+    )
+
     @field_validator("jwt_secret_key")
     @classmethod
     def validate_jwt_secret(cls, v: str) -> str:
