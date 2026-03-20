@@ -22,10 +22,13 @@ from bff_service.api.dependencies import (
     CurrentUser,
     DbSession,
 )
-from bff_service.db.models import AuthRefreshToken, AuthUser
+from bff_service.db.models import AuthOneTimeToken, AuthRefreshToken, AuthUser
+from bff_service.db.models import TokenType as OTTokenType
 from bff_service.observability.logging_config import log_audit_event
 from bff_service.security.jwt import JWTService
 from bff_service.services.audit_service import AuditService
+from bff_service.config import get_settings
+from bff_service.services.email_service import get_email_service
 from bff_service.services.auth_service import (
     AuthError,
     AuditEvent,
@@ -192,6 +195,40 @@ class UserStatsResponse(BaseModel):
     total_cards: int
 
 
+class ForgotPasswordRequest(BaseModel):
+    """Request para solicitar reset de contraseña."""
+
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    """Request para confirmar reset de contraseña con token."""
+
+    token: str
+    new_password: str = Field(..., min_length=8, max_length=100)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        is_valid, errors = validate_password_strength(v)
+        if not is_valid:
+            error_msgs = [get_error_message(e) for e in errors]
+            raise ValueError(f"Password validation failed: {'; '.join(error_msgs)}")
+        return v
+
+
+class VerifyEmailRequest(BaseModel):
+    """Request para verificar email con token."""
+
+    token: str
+
+
+class ResendVerificationRequest(BaseModel):
+    """Request para reenviar email de verificación."""
+
+    email: EmailStr
+
+
 class DeviceResponse(BaseModel):
     """Response schema for an active session/device."""
 
@@ -270,16 +307,39 @@ async def register(
         )
         # Record successful attempt
         rate_limiter.record_attempt(request, email=request_data.email, success=True)
+
+        # Enviar email de verificación (fire-and-forget, no bloquea el registro)
+        import secrets
+        from datetime import timedelta
+        settings = get_settings()
+        token = secrets.token_urlsafe(32)
+        token_hash = JWTService().hash_token(token)
+        expires_at = datetime.now(UTC) + timedelta(
+            hours=settings.email_verification_token_expire_hours
+        )
+        db_session.add(AuthOneTimeToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            token_type=OTTokenType.EMAIL_VERIFICATION,
+            expires_at=expires_at,
+        ))
+        await db_session.flush()
+        await db_session.commit()
+        try:
+            await get_email_service(settings).send_email_verification(
+                to_email=user.email, token=token
+            )
+        except Exception:
+            pass  # El registro no falla si el email no se puede enviar
+
         return user  # type: ignore[return-value]
     except UserAlreadyExistsError as e:
-        # Record failed attempt (email already exists could be probing)
         rate_limiter.record_attempt(request, email=request_data.email, success=False)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"error": "Registration failed", "code": "registration_failed"},
         ) from e
     except Exception:
-        # Record failed attempt on other errors
         rate_limiter.record_attempt(request, email=request_data.email, success=False)
         raise
 
@@ -714,6 +774,202 @@ async def update_profile(
     await db_session.flush()
 
     return db_user
+
+
+@router.post(
+    "/forgot-password",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Authentication"],
+)
+async def forgot_password(
+    request_data: ForgotPasswordRequest,
+    db_session: DbSession,
+) -> dict:
+    """Solicita reset de contraseña. Siempre retorna 202 para no revelar si el email existe."""
+    import secrets
+    from datetime import timedelta
+
+    result = await db_session.execute(
+        select(AuthUser).where(
+            AuthUser.email == request_data.email,
+            AuthUser.is_active == True,  # noqa: E712
+        )
+    )
+    user = result.scalar_one_or_none()
+
+    if user:
+        settings = get_settings()
+        token = secrets.token_urlsafe(32)
+        token_hash = JWTService().hash_token(token)
+        expires_at = datetime.now(UTC) + timedelta(
+            minutes=settings.password_reset_token_expire_minutes
+        )
+        db_session.add(AuthOneTimeToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            token_type=OTTokenType.PASSWORD_RESET,
+            expires_at=expires_at,
+        ))
+        await db_session.flush()
+        await db_session.commit()
+
+        email_svc = get_email_service(settings)
+        try:
+            await email_svc.send_password_reset(to_email=user.email, token=token)
+        except Exception:
+            pass  # No revelar fallo de email al cliente
+
+    return {"message": "Si el email existe, recibirás un link para restablecer tu contraseña."}
+
+
+@router.post(
+    "/reset-password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        400: {"model": ErrorResponse, "description": "Token inválido o expirado"},
+    },
+    tags=["Authentication"],
+)
+async def reset_password(
+    request_data: ResetPasswordRequest,
+    db_session: DbSession,
+) -> None:
+    """Restablece la contraseña usando un token válido."""
+    from bff_service.security.password import PasswordService
+
+    token_hash = JWTService().hash_token(request_data.token)
+    now = datetime.now(UTC)
+
+    result = await db_session.execute(
+        select(AuthOneTimeToken).where(
+            AuthOneTimeToken.token_hash == token_hash,
+            AuthOneTimeToken.token_type == OTTokenType.PASSWORD_RESET,
+            AuthOneTimeToken.used_at.is_(None),
+            AuthOneTimeToken.expires_at > now,
+        )
+    )
+    ott = result.scalar_one_or_none()
+
+    if not ott:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "Token inválido o expirado", "code": "__REDACTADO_AUTHORIZATION_DE_MICROSERVICES_BFF__"},
+        )
+
+    user_result = await db_session.execute(
+        select(AuthUser).where(AuthUser.id == ott.user_id)
+    )
+    user = user_result.scalar_one_or_none()
+
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "Token inválido o expirado", "code": "__REDACTADO_AUTHORIZATION_DE_MICROSERVICES_BFF__"},
+        )
+
+    user.password_hash = PasswordService().hash(request_data.new_password)
+    user.updated_at = now
+    ott.used_at = now
+    await db_session.flush()
+    await db_session.commit()
+
+
+@router.post(
+    "/verify-email",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        400: {"model": ErrorResponse, "description": "Token inválido o expirado"},
+    },
+    tags=["Authentication"],
+)
+async def verify_email(
+    request_data: VerifyEmailRequest,
+    db_session: DbSession,
+) -> None:
+    """Verifica el email de un usuario con el token recibido."""
+    token_hash = JWTService().hash_token(request_data.token)
+    now = datetime.now(UTC)
+
+    result = await db_session.execute(
+        select(AuthOneTimeToken).where(
+            AuthOneTimeToken.token_hash == token_hash,
+            AuthOneTimeToken.token_type == OTTokenType.EMAIL_VERIFICATION,
+            AuthOneTimeToken.used_at.is_(None),
+            AuthOneTimeToken.expires_at > now,
+        )
+    )
+    ott = result.scalar_one_or_none()
+
+    if not ott:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "Token inválido o expirado", "code": "__REDACTADO_AUTHORIZATION_DE_MICROSERVICES_BFF__"},
+        )
+
+    user_result = await db_session.execute(
+        select(AuthUser).where(AuthUser.id == ott.user_id)
+    )
+    user = user_result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "Token inválido o expirado", "code": "__REDACTADO_AUTHORIZATION_DE_MICROSERVICES_BFF__"},
+        )
+
+    user.is_verified = True
+    user.verified_at = now
+    user.updated_at = now
+    ott.used_at = now
+    await db_session.flush()
+    await db_session.commit()
+
+
+@router.post(
+    "/resend-verification",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Authentication"],
+)
+async def resend_verification(
+    request_data: ResendVerificationRequest,
+    db_session: DbSession,
+) -> dict:
+    """Reenvía el email de verificación. Siempre 202 para no revelar si el email existe."""
+    import secrets
+    from datetime import timedelta
+
+    result = await db_session.execute(
+        select(AuthUser).where(
+            AuthUser.email == request_data.email,
+            AuthUser.is_active == True,  # noqa: E712
+            AuthUser.is_verified == False,  # noqa: E712
+        )
+    )
+    user = result.scalar_one_or_none()
+
+    if user:
+        settings = get_settings()
+        token = secrets.token_urlsafe(32)
+        token_hash = JWTService().hash_token(token)
+        expires_at = datetime.now(UTC) + timedelta(
+            hours=settings.email_verification_token_expire_hours
+        )
+        db_session.add(AuthOneTimeToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            token_type=OTTokenType.EMAIL_VERIFICATION,
+            expires_at=expires_at,
+        ))
+        await db_session.flush()
+        await db_session.commit()
+
+        email_svc = get_email_service(settings)
+        try:
+            await email_svc.send_email_verification(to_email=user.email, token=token)
+        except Exception:
+            pass
+
+    return {"message": "Si el email existe y no está verificado, recibirás un nuevo link."}
 
 
 @router.get(

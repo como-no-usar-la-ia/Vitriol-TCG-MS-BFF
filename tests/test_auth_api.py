@@ -3,7 +3,7 @@
 import asyncio
 import os
 from collections.abc import AsyncGenerator, Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -20,7 +20,8 @@ os.environ["TESTING"] = "false"  # Auth tests need real database
 TEST_DATABASE_URL = "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg_test"
 
 # Import after setting env var
-from bff_service.db.models import Base, AuthAuditLog, AuthRefreshToken, AuthUser
+from bff_service.db.models import Base, AuthAuditLog, AuthOneTimeToken, AuthRefreshToken, AuthUser
+from bff_service.db.models import TokenType as OTTokenType
 
 
 # ================================================================================
@@ -71,8 +72,9 @@ async def db_session(setup_test_database) -> AsyncGenerator[AsyncSession, None]:
     )
 
     async with async_session_maker_instance() as session:
-        # Clean up before test
+        # Clean up before test (orden inverso a FK deps)
         await session.execute(AuthAuditLog.__table__.delete())
+        await session.execute(AuthOneTimeToken.__table__.delete())
         await session.execute(AuthRefreshToken.__table__.delete())
         await session.execute(AuthUser.__table__.delete())
         await session.commit()
@@ -179,7 +181,8 @@ def client(test_app) -> Generator[TestClient, None, None]:
 @pytest_asyncio.fixture(scope="function")
 async def async_client(test_app) -> AsyncGenerator[AsyncClient, None]:
     """Create async test client."""
-    async with AsyncClient(app=test_app, base_url="http://test") as ac:
+    from httpx import ASGITransport
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as ac:
         yield ac
 
 
@@ -767,3 +770,233 @@ def test_revoke_device_wrong_user(client: TestClient, test_user_data):
     headers_a = {"Authorization": f"Bearer {tokens_a['access_token']}"}
     response = client.delete(f"/api/v1/auth/devices/{device_b_id}", headers=headers_a)
     assert response.status_code == 404
+
+
+# ================================================================================
+# Forgot Password
+# ================================================================================
+
+
+def test_forgot_password_returns_202_always(client: TestClient):
+    """Siempre retorna 202 para no revelar si el email existe."""
+    with patch("bff_service.api.routes.auth.get_email_service") as mock_factory:
+        response = client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": "ghost@example.com"},
+        )
+    assert response.status_code == 202
+    mock_factory.assert_not_called()
+
+
+def test_forgot_password_sends_email_for_existing_user(client: TestClient, test_user_data):
+    """Envía email cuando el usuario existe."""
+    client.post("/api/v1/auth/register", json=test_user_data)
+
+    mock_service = MagicMock()
+    mock_service.send_password_reset = AsyncMock()
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_service):
+        response = client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": test_user_data["email"]},
+        )
+
+    assert response.status_code == 202
+    mock_service.send_password_reset.assert_called_once()
+
+
+# ================================================================================
+# Reset Password
+# ================================================================================
+
+
+def test_reset_password_invalid_token(client: TestClient):
+    """Token inválido → 400."""
+    response = client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": "totally-invalid-token-xyz", "new_password": "__REDACTADO_NEW_PASSWORD__!"},
+    )
+    assert response.status_code == 400
+
+
+def test_reset_password_success(client: TestClient, test_user_data):
+    """Token válido → 204, contraseña cambiada."""
+    client.post("/api/v1/auth/register", json=test_user_data)
+
+    captured_token: list[str] = []
+
+    async def _capture(to_email: str, token: str) -> None:
+        captured_token.append(token)
+
+    mock_service = MagicMock()
+    mock_service.send_password_reset = AsyncMock(side_effect=_capture)
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_service):
+        client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": test_user_data["email"]},
+        )
+
+    assert len(captured_token) == 1
+
+    new_password = "__REDACTADO_NEW_PASSWORD__!"
+    response = client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": captured_token[0], "new_password": new_password},
+    )
+    assert response.status_code == 204
+
+    # Contraseña vieja ya no funciona
+    old_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user_data["email"], "password": test_user_data["password"]},
+    )
+    assert old_login.status_code == 401
+
+    # Contraseña nueva funciona
+    new_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user_data["email"], "password": new_password},
+    )
+    assert new_login.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_reset_password_expired_token(async_client: AsyncClient, db_session):
+    """Token expirado → 400."""
+    import secrets
+
+    from bff_service.security.jwt import JWTService as _JWT
+
+    user_data = {
+        "email": "expired-reset@example.com",
+        "password": "__REDACTADO_PASSWORD__",
+        "full_name": "Test Expired",
+    }
+
+    mock_service = MagicMock()
+    mock_service.send_email_verification = AsyncMock()
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_service):
+        reg = await async_client.post("/api/v1/auth/register", json=user_data)
+    assert reg.status_code == 201
+
+    result = await db_session.execute(
+        select(AuthUser).where(AuthUser.email == user_data["email"])
+    )
+    user = result.scalar_one()
+
+    # Crear OTT con expires_at en el pasado
+    token = secrets.token_urlsafe(32)
+    ott = AuthOneTimeToken(
+        user_id=user.id,
+        token_hash=_JWT().hash_token(token),
+        token_type=OTTokenType.PASSWORD_RESET,
+        expires_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    db_session.add(ott)
+    await db_session.commit()
+
+    response = await async_client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": token, "new_password": "__REDACTADO_NEW_PASSWORD__!"},
+    )
+    assert response.status_code == 400
+
+
+# ================================================================================
+# Verify Email
+# ================================================================================
+
+
+def test_verify_email_invalid_token(client: TestClient):
+    """Token inválido → 400."""
+    response = client.post(
+        "/api/v1/auth/verify-email",
+        json={"token": "invalid-token-xyz"},
+    )
+    assert response.status_code == 400
+
+
+def test_verify_email_success(client: TestClient, test_user_data):
+    """Token válido → 204, usuario queda verificado."""
+    captured_token: list[str] = []
+
+    async def _capture(to_email: str, token: str) -> None:
+        captured_token.append(token)
+
+    mock_service = MagicMock()
+    mock_service.send_email_verification = AsyncMock(side_effect=_capture)
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_service):
+        client.post("/api/v1/auth/register", json=test_user_data)
+
+    assert len(captured_token) == 1
+
+    response = client.post(
+        "/api/v1/auth/verify-email",
+        json={"token": captured_token[0]},
+    )
+    assert response.status_code == 204
+
+    # El usuario ya aparece como verificado
+    tokens = client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user_data["email"], "password": test_user_data["password"]},
+    ).json()
+    me = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    ).json()
+    assert me["is_verified"] is True
+
+
+# ================================================================================
+# Resend Verification
+# ================================================================================
+
+
+def test_resend_verification_returns_202_always(client: TestClient):
+    """Siempre retorna 202 para no revelar si el email existe."""
+    with patch("bff_service.api.routes.auth.get_email_service") as mock_factory:
+        response = client.post(
+            "/api/v1/auth/resend-verification",
+            json={"email": "ghost@example.com"},
+        )
+    assert response.status_code == 202
+    mock_factory.assert_not_called()
+
+
+def test_resend_verification_sends_email_for_unverified_user(client: TestClient, test_user_data):
+    """Envía email para usuario no verificado."""
+    # Registrar sin verificar (silenciar el email de registro)
+    mock_silent = MagicMock()
+    mock_silent.send_email_verification = AsyncMock()
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_silent):
+        client.post("/api/v1/auth/register", json=test_user_data)
+
+    # Re-enviar verificación
+    mock_resend = MagicMock()
+    mock_resend.send_email_verification = AsyncMock()
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_resend):
+        response = client.post(
+            "/api/v1/auth/resend-verification",
+            json={"email": test_user_data["email"]},
+        )
+
+    assert response.status_code == 202
+    mock_resend.send_email_verification.assert_called_once()
+
+
+# ================================================================================
+# Register — envío de email de verificación
+# ================================================================================
+
+
+def test_register_sends_verification_email(client: TestClient, test_user_data):
+    """El registro envía email de verificación (fire-and-forget)."""
+    mock_service = MagicMock()
+    mock_service.send_email_verification = AsyncMock()
+    with patch("bff_service.api.routes.auth.get_email_service", return_value=mock_service):
+        response = client.post("/api/v1/auth/register", json=test_user_data)
+
+    assert response.status_code == 201
+    mock_service.send_email_verification.assert_called_once()
+    call_kwargs = mock_service.send_email_verification.call_args
+    assert call_kwargs.kwargs["to_email"] == test_user_data["email"]
