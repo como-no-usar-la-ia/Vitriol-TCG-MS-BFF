@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import EmailStr, ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
@@ -266,6 +266,19 @@ class AuthService:
             email=user.email,
             role=user.role,
         )
+
+        # Revocar sesiones previas del mismo dispositivo para evitar duplicados en la lista
+        if user_agent:
+            await self._session.execute(
+                update(AuthRefreshToken)
+                .where(
+                    AuthRefreshToken.user_id == user.id,
+                    AuthRefreshToken.last_used_user_agent == user_agent,
+                    AuthRefreshToken.is_revoked == False,  # noqa: E712
+                    AuthRefreshToken.expires_at > datetime.now(UTC),
+                )
+                .values(is_revoked=True, revoked_at=datetime.now(UTC))
+            )
 
         # Store refresh token
         await self.create_refresh_token(
