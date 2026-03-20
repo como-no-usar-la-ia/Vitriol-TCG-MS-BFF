@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field, field_validator, ValidationInfo
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bff_service.api.dependencies import (
@@ -785,12 +785,21 @@ async def update_profile(
     tags=["Authentication"],
 )
 async def forgot_password(
+    request: Request,
     request_data: ForgotPasswordRequest,
     db_session: DbSession,
+    rate_limiter: AuthRateLimiterDep,
 ) -> dict:
     """Solicita reset de contraseña. Siempre retorna 202 para no revelar si el email existe."""
     import secrets
     from datetime import timedelta
+
+    is_allowed, error_msg = rate_limiter.check_rate_limit(request, email=request_data.email)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"error": error_msg, "code": "rate_limit_exceeded"},
+        )
 
     result = await db_session.execute(
         select(AuthUser).where(
@@ -802,11 +811,18 @@ async def forgot_password(
 
     if user:
         settings = get_settings()
+        now = datetime.now(UTC)
+        # Limpiar tokens expirados del usuario antes de crear uno nuevo
+        await db_session.execute(
+            delete(AuthOneTimeToken).where(
+                AuthOneTimeToken.user_id == user.id,
+                AuthOneTimeToken.token_type == OTTokenType.PASSWORD_RESET,
+                AuthOneTimeToken.expires_at < now,
+            )
+        )
         token = secrets.token_urlsafe(32)
         token_hash = JWTService().hash_token(token)
-        expires_at = datetime.now(UTC) + timedelta(
-            minutes=settings.password_reset_token_expire_minutes
-        )
+        expires_at = now + timedelta(minutes=settings.password_reset_token_expire_minutes)
         db_session.add(AuthOneTimeToken(
             user_id=user.id,
             token_hash=token_hash,
@@ -822,6 +838,7 @@ async def forgot_password(
         except Exception:
             logger.error("Error enviando email de reset de contraseña a %s", user.email, exc_info=True)
 
+    rate_limiter.record_attempt(request, email=request_data.email, success=False)
     return {"message": "Si el email existe, recibirás un link para restablecer tu contraseña."}
 
 
@@ -934,12 +951,21 @@ async def verify_email(
     tags=["Authentication"],
 )
 async def resend_verification(
+    request: Request,
     request_data: ResendVerificationRequest,
     db_session: DbSession,
+    rate_limiter: AuthRateLimiterDep,
 ) -> dict:
     """Reenvía el email de verificación. Siempre 202 para no revelar si el email existe."""
     import secrets
     from datetime import timedelta
+
+    is_allowed, error_msg = rate_limiter.check_rate_limit(request, email=request_data.email)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"error": error_msg, "code": "rate_limit_exceeded"},
+        )
 
     result = await db_session.execute(
         select(AuthUser).where(
@@ -952,11 +978,18 @@ async def resend_verification(
 
     if user:
         settings = get_settings()
+        now = datetime.now(UTC)
+        # Limpiar tokens expirados del usuario antes de crear uno nuevo
+        await db_session.execute(
+            delete(AuthOneTimeToken).where(
+                AuthOneTimeToken.user_id == user.id,
+                AuthOneTimeToken.token_type == OTTokenType.EMAIL_VERIFICATION,
+                AuthOneTimeToken.expires_at < now,
+            )
+        )
         token = secrets.token_urlsafe(32)
         token_hash = JWTService().hash_token(token)
-        expires_at = datetime.now(UTC) + timedelta(
-            hours=settings.email_verification_token_expire_hours
-        )
+        expires_at = now + timedelta(hours=settings.email_verification_token_expire_hours)
         db_session.add(AuthOneTimeToken(
             user_id=user.id,
             token_hash=token_hash,
@@ -972,6 +1005,7 @@ async def resend_verification(
         except Exception:
             logger.error("Error reenviando email de verificación a %s", user.email, exc_info=True)
 
+    rate_limiter.record_attempt(request, email=request_data.email, success=False)
     return {"message": "Si el email existe y no está verificado, recibirás un nuevo link."}
 
 
