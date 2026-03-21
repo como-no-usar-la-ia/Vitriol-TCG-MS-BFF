@@ -420,10 +420,15 @@ async def _resolve_canonical_name_any(
     search_client: SearchServiceClient,
     tenant_id: str,
     user_id: str,
-) -> str | None:
-    """Resolver nombre de carta buscando en TODOS los idiomas (fallback)."""
+) -> tuple[str | None, str | None]:
+    """Resolver nombre de carta buscando en TODOS los idiomas.
+
+    Retorna (nombre_canónico, idioma_detectado). El idioma es el de la columna
+    translated que hizo mejor match; "en" si fue un match exacto en inglés;
+    None si no se pudo resolver.
+    """
     if not card_name:
-        return None
+        return None, None
 
     try:
         items = await search_client.find_by_any_translated_name(
@@ -433,11 +438,12 @@ async def _resolve_canonical_name_any(
             user_id=user_id,
         )
         if not items:
-            return None
+            return None, None
 
-        # Buscar en todos los idiomas
+        # Buscar en todos los idiomas no-inglés (traducidos)
         best_score = 0
         best_canonical = None
+        best_lang = None
         for item in items:
             for lang in ("es", "fr", "it", "pt", "de"):
                 printed = item.get(f"printed_name_{lang}", "")
@@ -447,26 +453,28 @@ async def _resolve_canonical_name_any(
                 if score > best_score:
                     best_score = score
                     best_canonical = item.get("name")
+                    best_lang = lang
 
         if best_score >= 60 and best_canonical:
             logger.info(
-                "Resolved canonical name via any-lang fallback: '%s' -> '%s' (score=%d%%)",
-                card_name, best_canonical, best_score,
+                "Resolved canonical name via any-lang: '%s' -> '%s' (%s, score=%d%%)",
+                card_name, best_canonical, best_lang, best_score,
             )
-            return best_canonical
+            return best_canonical, best_lang
 
-        if items and not best_canonical:
+        # Ninguna columna traducida hizo match: el nombre es inglés
+        if items:
             canonical = items[0].get("name")
             if canonical:
-                return canonical
+                return canonical, "en"
 
-        return None
+        return None, None
 
     except Exception:
         logger.warning(
             "Failed any-lang canonical name resolution for '%s'", card_name, exc_info=True
         )
-        return None
+        return None, None
 
 
 # ================================================================================
@@ -515,10 +523,18 @@ async def extract_text(
     # Un solo SearchServiceClient para toda la pipeline
     search_client = SearchServiceClient()
     try:
-        # Fase 2 + 3 en paralelo: resolución de nombre + validación de set codes
         canonical_name = ocr_name
-        needs_canonical = detected_language and detected_language not in ("en", "ja", "ko", "ru") and ocr_name
         has_set_info = bool(result.get("set_info"))
+
+        # Fase 2: resolución de nombre canónico según idioma detectado.
+        # detected_language == None → sin footer ni señal Unicode → idioma desconocido.
+        # En ese caso se usa búsqueda multi-idioma directamente (Fase 2b) en vez de
+        # asumir inglés, para evitar falsos positivos que bloqueen el fallback correcto.
+        needs_canonical = (
+            detected_language
+            and detected_language not in ("en", "ja", "ko", "ru")
+            and ocr_name
+        )
 
         if needs_canonical and has_set_info:
             resolved, validated_set_info = await asyncio.gather(
@@ -551,11 +567,34 @@ async def extract_text(
                 tenant_id=tenant_id, user_id=user_id,
             )
 
-        # Fase 2c: fuzzy fallback para cartas en inglés.
-        # Para no-inglés hay resolución canónica (Fases 2/2b). Para inglés no había
-        # ninguna corrección: el texto crudo del OCR se usaba directamente.
-        # Con Tesseract (que genera ruido de símbolos de maná y sustituciones),
-        # esta fase corrige el nombre buscando el match más cercano en el catálogo.
+        # Fase 2b: búsqueda multi-idioma.
+        # Corre cuando: (a) idioma desconocido (None), o (b) nombre sin resolver
+        # y set sin confirmar (fallback clásico para cualquier idioma).
+        set_info = result.get("set_info") or {}
+        set_lookup_unconfirmed = (
+            not set_info.get("set_code")
+            or set_info.get("collector_number_uncertain", False)
+        )
+        run_any_lang = (
+            detected_language is None  # sin footer ni Unicode → no sabemos el idioma
+            or (canonical_name == ocr_name and ocr_name and set_lookup_unconfirmed)
+        )
+        if run_any_lang and ocr_name and canonical_name == ocr_name:
+            resolved, resolved_lang = await _resolve_canonical_name_any(
+                card_name=ocr_name, search_client=search_client,
+                tenant_id=tenant_id, user_id=user_id,
+            )
+            if resolved:
+                canonical_name = resolved
+                result["canonical_name"] = resolved
+                # Actualizar el idioma detectado con el idioma real del match
+                if resolved_lang:
+                    detected_language = resolved_lang
+                    result["detected_language"] = resolved_lang
+
+        # Fase 2c: fuzzy en inglés para corregir errores OCR en cartas inglesas.
+        # Solo corre si el idioma es inglés (confirmado por footer o resuelto) y
+        # el nombre aún no fue corregido.
         if detected_language == "en" and ocr_name and canonical_name == ocr_name:
             corrected = await _resolve_english_name_fuzzy(
                 ocr_name=ocr_name,
@@ -577,21 +616,6 @@ async def extract_text(
                 tenant_id=tenant_id, user_id=user_id,
                 detected_language=detected_language,
             )
-
-        # Fase 2b: fallback any-language
-        set_info = result.get("set_info") or {}
-        set_lookup_unconfirmed = (
-            not set_info.get("set_code")
-            or set_info.get("collector_number_uncertain", False)
-        )
-        if canonical_name == ocr_name and ocr_name and set_lookup_unconfirmed:
-            resolved = await _resolve_canonical_name_any(
-                card_name=ocr_name, search_client=search_client,
-                tenant_id=tenant_id, user_id=user_id,
-            )
-            if resolved:
-                canonical_name = resolved
-                result["canonical_name"] = resolved
 
         # Fase 4b: semantic fallback para cartas Pre-Modern
         set_info = result.get("set_info") or {}
