@@ -1,12 +1,13 @@
-"""OCR proxy routes for BFF API Gateway.
+"""OCR proxy routes para BFF API Gateway.
 
-Proxies requests to the OCR Service while propagating
-tenant/user context from JWT authentication.
-Enriches OCR results by validating set codes against the catalog.
-Validates collector_number by cross-referencing with detected card name.
+Proxea requests al OCR Service propagando contexto tenant/user desde JWT.
+Enriquece resultados OCR validando set codes contra el catálogo.
+Valida collector_number cruzando con el nombre de carta detectado.
 """
 
+import asyncio
 import logging
+import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body
@@ -20,6 +21,38 @@ from bff_service.services.vector_client import VectorServiceClient
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Caché in-memory de set codes conocidos (TTL 5 minutos)
+_SETS_CACHE_TTL = 300  # 5 minutos en segundos
+_sets_cache: set[str] | None = None
+_sets_cache_timestamp: float = 0.0
+
+
+async def _get_known_set_codes(
+    search_client: SearchServiceClient,
+    tenant_id: str | None = None,
+    user_id: str | None = None,
+) -> set[str]:
+    """Obtener set codes conocidos, con caché in-memory de 5 minutos."""
+    global _sets_cache, _sets_cache_timestamp
+
+    now = time.monotonic()
+    if _sets_cache is not None and (now - _sets_cache_timestamp) < _SETS_CACHE_TTL:
+        return _sets_cache
+
+    sets_response = await search_client.get_sets(tenant_id=tenant_id, user_id=user_id)
+    known_codes = {
+        s.get("set_id", "").upper()
+        for s in sets_response.get("sets", [])
+        if s.get("set_id")
+    }
+
+    if known_codes:
+        _sets_cache = known_codes
+        _sets_cache_timestamp = now
+        logger.info("Sets cache refreshed: %d codes", len(known_codes))
+
+    return known_codes
 
 
 # ================================================================================
@@ -91,15 +124,13 @@ class OCRResponse(BaseModel):
 
 async def _validate_set_candidates(
     set_info: dict | None,
+    search_client: SearchServiceClient,
     tenant_id: str | None = None,
     user_id: str | None = None,
 ) -> dict | None:
-    """Validate set_code_candidates against known catalog set codes.
+    """Validar set_code_candidates contra set codes conocidos del catálogo.
 
-    Filters OCR candidates keeping only those that exist in the catalog.
-    Updates set_code to the first valid candidate.
-    Also validates the set_code directly when no candidates list is present
-    (removes false positives from OCR noise on Pre-Modern cards).
+    Usa caché in-memory de 5 minutos para evitar llamar a Search en cada request.
     """
     if not set_info:
         return set_info
@@ -107,27 +138,16 @@ async def _validate_set_candidates(
     candidates = set_info.get("set_code_candidates", [])
     current_code = set_info.get("set_code")
 
-    # Nothing to validate
     if not candidates and not current_code:
         return set_info
 
     try:
-        search_client = SearchServiceClient()
-        try:
-            sets_response = await search_client.get_sets(tenant_id=tenant_id, user_id=user_id)
-            known_codes = {
-                s.get("set_id", "").upper()
-                for s in sets_response.get("sets", [])
-                if s.get("set_id")
-            }
-        finally:
-            await search_client.close()
+        known_codes = await _get_known_set_codes(search_client, tenant_id, user_id)
 
         if not known_codes:
             return set_info
 
         if candidates:
-            # Filter candidates to only valid set codes (case-insensitive)
             valid = [c for c in candidates if c.upper() in known_codes]
             logger.info(
                 "Set code validation: candidates=%s, valid=%s, known_count=%d",
@@ -135,16 +155,12 @@ async def _validate_set_candidates(
             )
             set_info["set_code_candidates"] = valid
             set_info["set_code"] = valid[0] if valid else None
-        elif current_code:
-            # No candidates — validate the set_code directly.
-            # OCR sometimes picks up noise from Pre-Modern card footers (e.g., "3O6")
-            # that doesn't correspond to any real set.
-            if current_code.upper() not in known_codes:
-                logger.info(
-                    "Set code validation: '%s' not in catalog, clearing (false positive)",
-                    current_code,
-                )
-                set_info["set_code"] = None
+        elif current_code and current_code.upper() not in known_codes:
+            logger.info(
+                "Set code validation: '%s' not in catalog, clearing (false positive)",
+                current_code,
+            )
+            set_info["set_code"] = None
 
     except Exception:
         logger.warning("Failed to validate set codes against catalog", exc_info=True)
@@ -155,28 +171,14 @@ async def _validate_set_candidates(
 async def _validate_collector_number(
     card_name: str,
     set_info: dict | None,
+    search_client: SearchServiceClient,
     tenant_id: str,
     user_id: str,
     detected_language: str | None = None,
 ) -> dict | None:
-    """Validate collector_number by cross-referencing with detected card name.
+    """Validar collector_number cruzando con el nombre de carta detectado.
 
-    When OCR detects a card name but the collector_number might be wrong
-    (common OCR errors like l→1, O→0), this function:
-    1. Looks up the card by set_code + collector_number
-    2. If name doesn't match AND language is English, searches by name in the set
-    3. For non-English cards, trusts the set+number exact match (name is translated)
-    4. Returns corrected collector_number if found
-
-    Args:
-        card_name: Card name detected by OCR
-        set_info: Set info from OCR (set_code, collector_number)
-        tenant_id: Tenant ID for API calls
-        user_id: User ID for API calls
-        detected_language: ISO language code detected from card text (e.g. 'es', 'fr')
-
-    Returns:
-        Updated set_info with corrected collector_number, or original if no correction needed
+    Guard clauses para aplanar nesting.
     """
     if not set_info:
         return set_info
@@ -187,9 +189,7 @@ async def _validate_collector_number(
     if not set_code or not collector_number or not card_name:
         return set_info
 
-    search_client = SearchServiceClient()
     try:
-        # Step 1: Look up card by set + collector_number
         found_card = await search_client.find_by_set_and_number(
             set_code=set_code,
             collector_number=collector_number,
@@ -197,97 +197,77 @@ async def _validate_collector_number(
             user_id=user_id,
         )
 
-        if found_card:
-            found_name = found_card.get("name", "")
-            # Check if names match (fuzzy match with 70% threshold)
-            similarity = fuzz.token_sort_ratio(card_name.lower(), found_name.lower())
+        if not found_card:
+            return set_info
 
-            if similarity >= 70:
-                # Names match reasonably - collector_number is correct
-                logger.info(
-                    "Collector number validated: set=%s, num=%s, name='%s' vs '%s' (sim=%.0f%%)",
-                    set_code, collector_number, card_name, found_name, similarity,
-                )
-                return set_info
+        found_name = found_card.get("name", "")
+        similarity = fuzz.token_sort_ratio(card_name.lower(), found_name.lower())
 
-            # Names don't match by fuzzy score.
-            # For non-English cards the catalog stores English names, so a low
-            # fuzzy score is expected even when set+number is correct.
-            # Trust the exact set+number lookup and skip Step 2.
-            if detected_language and detected_language != "en":
-                logger.info(
-                    "Non-English card (%s): trusting set+number match: set=%s, num=%s, "
-                    "catalog_name='%s', ocr_name='%s' (sim=%.0f%%)",
-                    detected_language, set_code, collector_number, found_name, card_name, similarity,
-                )
-                return set_info
-
-            # English card — names don't match — collector_number is probably wrong
-            logger.warning(
-                "Collector number mismatch: set=%s, num=%s, detected='%s', found='%s' (sim=%.0f%%)",
+        # Nombres coinciden — collector_number correcto
+        if similarity >= 70:
+            logger.info(
+                "Collector number validated: set=%s, num=%s, name='%s' vs '%s' (sim=%.0f%%)",
                 set_code, collector_number, card_name, found_name, similarity,
             )
+            return set_info
 
-            # Step 2: Search by name in the set to find correct collector_number
-            search_result = await search_client.search(
-                query=card_name,
-                set_code=set_code,
-                limit=5,
-                tenant_id=tenant_id,
-                user_id=user_id,
+        # Carta no-inglés: confiar en set+number (catálogo tiene nombres ingleses)
+        if detected_language and detected_language != "en":
+            logger.info(
+                "Non-English card (%s): trusting set+number match: set=%s, num=%s, "
+                "catalog_name='%s', ocr_name='%s' (sim=%.0f%%)",
+                detected_language, set_code, collector_number, found_name, card_name, similarity,
             )
+            return set_info
 
-            items = search_result.get("items", [])
-            for item in items:
-                item_name = item.get("name", "")
-                item_similarity = fuzz.token_sort_ratio(card_name.lower(), item_name.lower())
+        # Carta inglés — nombres no coinciden — buscar el número correcto
+        logger.warning(
+            "Collector number mismatch: set=%s, num=%s, detected='%s', found='%s' (sim=%.0f%%)",
+            set_code, collector_number, card_name, found_name, similarity,
+        )
 
-                if item_similarity >= 80:
-                    # Found a better match
-                    correct_number = item.get("collector_number")
-                    if correct_number and correct_number != collector_number:
-                        logger.info(
-                            "Corrected collector_number: set=%s, %s -> %s (name='%s')",
-                            set_code, collector_number, correct_number, item_name,
-                        )
-                        set_info["collector_number"] = correct_number
-                        set_info["collector_number_corrected"] = True
-                        set_info["original_collector_number"] = collector_number
-                        return set_info
+        search_result = await search_client.search(
+            query=card_name,
+            set_code=set_code,
+            limit=5,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
 
-            # No better match found - keep original but flag as uncertain
-            logger.warning(
-                "Could not find correct collector_number for '%s' in set %s",
-                card_name, set_code,
-            )
-            set_info["collector_number_uncertain"] = True
+        for item in search_result.get("items", []):
+            item_name = item.get("name", "")
+            item_similarity = fuzz.token_sort_ratio(card_name.lower(), item_name.lower())
+            if item_similarity < 80:
+                continue
 
-        return set_info
+            correct_number = item.get("collector_number")
+            if correct_number and correct_number != collector_number:
+                logger.info(
+                    "Corrected collector_number: set=%s, %s -> %s (name='%s')",
+                    set_code, collector_number, correct_number, item_name,
+                )
+                set_info["collector_number"] = correct_number
+                set_info["collector_number_corrected"] = True
+                set_info["original_collector_number"] = collector_number
+                return set_info
+
+        logger.warning(
+            "Could not find correct collector_number for '%s' in set %s",
+            card_name, set_code,
+        )
+        set_info["collector_number_uncertain"] = True
 
     except Exception:
         logger.warning("Failed to validate collector number", exc_info=True)
-        return set_info
-    finally:
-        await search_client.close()
+
+    return set_info
 
 
 async def _semantic_fallback(
     card_name: str,
     set_info: dict | None,
 ) -> dict | None:
-    """Attempt semantic search as fallback for Pre-Modern / name-only cards.
-
-    Called when set_code=None (Pre-Modern cards that lack SET·EN footer format).
-    Uses the Vector service to find the closest matching card by name semantics,
-    returning candidates for the frontend to display.
-
-    Args:
-        card_name: Card name detected by OCR
-        set_info: Set info dict to update (may be None)
-
-    Returns:
-        Updated set_info with semantic_candidates, or original on failure
-    """
+    """Semantic search como fallback para cartas Pre-Modern / sin set code."""
     if not card_name:
         return set_info
 
@@ -320,34 +300,84 @@ async def _semantic_fallback(
     return set_info
 
 
+def _best_fuzzy_match(
+    query: str,
+    items: list[dict],
+    name_key: str,
+    threshold: int = 60,
+) -> tuple[str | None, int]:
+    """Buscar el mejor fuzzy match en una lista de items.
+
+    Retorna (nombre_canónico, score) o (None, 0) si ninguno supera threshold.
+    """
+    best_score = 0
+    best_canonical = None
+    query_lower = query.lower()
+    for item in items:
+        printed = item.get(name_key, "")
+        if not printed:
+            continue
+        score = fuzz.token_sort_ratio(query_lower, printed.lower())
+        if score > best_score:
+            best_score = score
+            best_canonical = item.get("name")
+
+    if best_score >= threshold and best_canonical:
+        return best_canonical, best_score
+    return None, best_score
+
+
+async def _resolve_english_name_fuzzy(
+    ocr_name: str,
+    search_client: SearchServiceClient,
+    tenant_id: str,
+    user_id: str,
+    threshold: int = 75,
+) -> str | None:
+    """Validar y corregir nombre en inglés via fuzzy search en catálogo.
+
+    Para cartas en inglés, Tesseract puede producir ruido (tokens de maná,
+    sustituciones de caracteres). Esta función busca el nombre más cercano
+    en el catálogo y lo retorna si supera el umbral de similitud.
+
+    Retorna el nombre canónico corregido, o None si ningún match supera threshold.
+    """
+    try:
+        search_result = await search_client.search(
+            query=ocr_name,
+            limit=5,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        items = search_result.get("items", [])
+        if not items:
+            return None
+
+        best_name, score = _best_fuzzy_match(ocr_name, items, "name", threshold)
+        if best_name:
+            logger.info(
+                "Corrección fuzzy inglés: '%s' -> '%s' (score=%d%%)",
+                ocr_name, best_name, score,
+            )
+        return best_name
+    except Exception:
+        logger.warning(
+            "Fuzzy fallback inglés falló para '%s'", ocr_name, exc_info=True,
+        )
+        return None
+
+
 async def _resolve_canonical_name(
     card_name: str,
     lang: str,
+    search_client: SearchServiceClient,
     tenant_id: str,
     user_id: str,
 ) -> str | None:
-    """Resolve a non-English printed card name to its English canonical name.
-
-    Uses the Search service's /search/by-translated-name endpoint which
-    queries the printed_name_{lang} columns populated by import-translations.
-
-    Returns the canonical English name if a confident match is found,
-    or None if no translation is available (columns not yet populated or
-    card not found).
-
-    Args:
-        card_name: Printed card name as detected by OCR (e.g., "Dragón de Shivan")
-        lang: ISO language code (es, fr, it, pt, de)
-        tenant_id: Tenant ID for API calls
-        user_id: User ID for API calls
-
-    Returns:
-        English canonical name (e.g., "Shivan Dragon") or None
-    """
+    """Resolver nombre impreso no-inglés → nombre canónico inglés."""
     if lang == "en" or not card_name or lang not in ("es", "fr", "it", "pt", "de"):
         return None
 
-    search_client = SearchServiceClient()
     try:
         items = await search_client.find_by_translated_name(
             name=card_name,
@@ -359,37 +389,22 @@ async def _resolve_canonical_name(
         if not items:
             return None
 
-        # Use thefuzz to pick the best match against the printed name
-        best_score = 0
-        best_canonical = None
-        for item in items:
-            printed = item.get(f"printed_name_{lang}", "")
-            if not printed:
-                continue
-            score = fuzz.token_sort_ratio(card_name.lower(), printed.lower())
-            if score > best_score:
-                best_score = score
-                best_canonical = item.get("name")
-
-        # Require at least 60% similarity to avoid false positives
-        if best_score >= 60 and best_canonical:
+        canonical, score = _best_fuzzy_match(card_name, items, f"printed_name_{lang}")
+        if canonical:
             logger.info(
                 "Resolved canonical name: '%s' (%s) -> '%s' (score=%d%%)",
-                card_name, lang, best_canonical, best_score,
+                card_name, lang, canonical, score,
             )
-            return best_canonical
+            return canonical
 
-        # Fallback: if exact DB match was found (first item from exact query), trust it
-        if items and not best_canonical:
-            # Items came from exact DB match but printed_name_{lang} not in response
-            # (shouldn't happen, but be safe)
-            canonical = items[0].get("name")
-            if canonical:
-                logger.info(
-                    "Resolved canonical name via exact match: '%s' (%s) -> '%s'",
-                    card_name, lang, canonical,
-                )
-                return canonical
+        # Fallback: DB match exacto sin printed_name
+        first_canonical = items[0].get("name")
+        if first_canonical:
+            logger.info(
+                "Resolved canonical name via exact match: '%s' (%s) -> '%s'",
+                card_name, lang, first_canonical,
+            )
+            return first_canonical
 
         return None
 
@@ -398,28 +413,18 @@ async def _resolve_canonical_name(
             "Failed to resolve canonical name for '%s' (%s)", card_name, lang, exc_info=True
         )
         return None
-    finally:
-        await search_client.close()
 
 
 async def _resolve_canonical_name_any(
     card_name: str,
+    search_client: SearchServiceClient,
     tenant_id: str,
     user_id: str,
 ) -> str | None:
-    """Resolve a card name to its English canonical name by searching ALL languages.
-
-    Fallback for when language detection fails — e.g., Spanish names without
-    accented characters ("Tolsimir Sangrelobo") are misdetected as English.
-    Only called for Pre-Modern cards (no set_code detected).
-
-    Returns:
-        English canonical name or None if not found.
-    """
+    """Resolver nombre de carta buscando en TODOS los idiomas (fallback)."""
     if not card_name:
         return None
 
-    search_client = SearchServiceClient()
     try:
         items = await search_client.find_by_any_translated_name(
             name=card_name,
@@ -430,7 +435,7 @@ async def _resolve_canonical_name_any(
         if not items:
             return None
 
-        # Pick the item whose printed name best matches the OCR text
+        # Buscar en todos los idiomas
         best_score = 0
         best_canonical = None
         for item in items:
@@ -450,7 +455,6 @@ async def _resolve_canonical_name_any(
             )
             return best_canonical
 
-        # Accept exact DB match even without fuzzy score
         if items and not best_canonical:
             canonical = items[0].get("name")
             if canonical:
@@ -463,8 +467,6 @@ async def _resolve_canonical_name_any(
             "Failed any-lang canonical name resolution for '%s'", card_name, exc_info=True
         )
         return None
-    finally:
-        await search_client.close()
 
 
 # ================================================================================
@@ -482,24 +484,10 @@ async def extract_text(
     request: OCRRequest,
     user: AuthCurrentUser,
 ) -> dict:
-    """Extract text from a card image using OCR.
+    """Extraer texto de una imagen de carta usando OCR.
 
-    Accepts a base64-encoded image and returns the extracted text
-    (typically the card name). Set code candidates are validated
-    against the catalog to filter false positives.
-
-    Args:
-        request: OCR request with image data and region option
-        user: Authenticated user from JWT
-
-    Returns:
-        OCRResponse with extracted text, confidence, candidates, and validated set_info
-
-    Raises:
-        400: Invalid image data or format
-        413: Image too large
-        500: OCR processing error
-        503: OCR service unavailable
+    Acepta imagen base64 y retorna texto extraído (nombre de carta).
+    Los set code candidates se validan contra el catálogo.
     """
     client = OCRServiceClient()
 
@@ -516,52 +504,81 @@ async def extract_text(
 
     detected_language = result.get("detected_language")
 
-    # For Lairen TCG, skip catalog validation (Lairen set names won't match MTG catalog)
-    if request.game != "lairen":
-        ocr_name = result.get("text", "")
+    # Para Lairen TCG, saltar validación de catálogo
+    if request.game == "lairen":
+        return result
 
-        # Phase 2: Resolve non-English printed name → English canonical name.
-        # When translations are imported, this maps e.g. "Dragón de Shivan" → "Shivan Dragon"
-        # so downstream fuzzy matching against the English-only catalog works correctly.
+    ocr_name = result.get("text", "")
+    tenant_id = str(user.tenant_id)
+    user_id = str(user.user_id)
+
+    # Un solo SearchServiceClient para toda la pipeline
+    search_client = SearchServiceClient()
+    try:
+        # Fase 2 + 3 en paralelo: resolución de nombre + validación de set codes
         canonical_name = ocr_name
-        if detected_language and detected_language not in ("en", "ja", "ko", "ru") and ocr_name:
-            resolved = await _resolve_canonical_name(
-                card_name=ocr_name,
-                lang=detected_language,
-                tenant_id=str(user.tenant_id),
-                user_id=str(user.user_id),
+        needs_canonical = detected_language and detected_language not in ("en", "ja", "ko", "ru") and ocr_name
+        has_set_info = bool(result.get("set_info"))
+
+        if needs_canonical and has_set_info:
+            resolved, validated_set_info = await asyncio.gather(
+                _resolve_canonical_name(
+                    card_name=ocr_name, lang=detected_language,
+                    search_client=search_client,
+                    tenant_id=tenant_id, user_id=user_id,
+                ),
+                _validate_set_candidates(
+                    result["set_info"], search_client=search_client,
+                    tenant_id=tenant_id, user_id=user_id,
+                ),
             )
             if resolved:
                 canonical_name = resolved
                 result["canonical_name"] = resolved
-
-        # Validate set_code candidates against catalog
-        if result.get("set_info"):
+            result["set_info"] = validated_set_info
+        elif needs_canonical:
+            resolved = await _resolve_canonical_name(
+                card_name=ocr_name, lang=detected_language,
+                search_client=search_client,
+                tenant_id=tenant_id, user_id=user_id,
+            )
+            if resolved:
+                canonical_name = resolved
+                result["canonical_name"] = resolved
+        elif has_set_info:
             result["set_info"] = await _validate_set_candidates(
-                result["set_info"],
-                tenant_id=str(user.tenant_id),
-                user_id=str(user.user_id),
+                result["set_info"], search_client=search_client,
+                tenant_id=tenant_id, user_id=user_id,
             )
 
-        # Validate collector_number by cross-referencing with detected card name.
-        # Use canonical_name (English) for fuzzy matching when available.
+        # Fase 2c: fuzzy fallback para cartas en inglés.
+        # Para no-inglés hay resolución canónica (Fases 2/2b). Para inglés no había
+        # ninguna corrección: el texto crudo del OCR se usaba directamente.
+        # Con Tesseract (que genera ruido de símbolos de maná y sustituciones),
+        # esta fase corrige el nombre buscando el match más cercano en el catálogo.
+        if detected_language == "en" and ocr_name and canonical_name == ocr_name:
+            corrected = await _resolve_english_name_fuzzy(
+                ocr_name=ocr_name,
+                search_client=search_client,
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+            if corrected:
+                canonical_name = corrected
+                result["text"] = corrected
+                result["canonical_name"] = corrected
+
+        # Fase 4: Validar collector_number (depende de fases 2+3)
         if result.get("set_info") and canonical_name:
             result["set_info"] = await _validate_collector_number(
                 card_name=canonical_name,
                 set_info=result["set_info"],
-                tenant_id=str(user.tenant_id),
-                user_id=str(user.user_id),
+                search_client=search_client,
+                tenant_id=tenant_id, user_id=user_id,
                 detected_language=detected_language,
             )
 
-        # Phase 2b: Any-language name resolution fallback.
-        # Runs when the canonical name was not resolved by Phase 2 (language-specific)
-        # AND the set+number lookup didn't confirm the card (either no set_code or
-        # collector_number_uncertain=True). This handles:
-        #   - Pre-Modern cards with no set_code (set_code is null after validation)
-        #   - Cards where OCR picked up a false set_code that passes catalog validation
-        #     but fails to match the actual card (collector_number_uncertain=True)
-        #   - Spanish names without accents misdetected as English (Tolsimir Sangrelobo)
+        # Fase 2b: fallback any-language
         set_info = result.get("set_info") or {}
         set_lookup_unconfirmed = (
             not set_info.get("set_code")
@@ -569,22 +586,22 @@ async def extract_text(
         )
         if canonical_name == ocr_name and ocr_name and set_lookup_unconfirmed:
             resolved = await _resolve_canonical_name_any(
-                card_name=ocr_name,
-                tenant_id=str(user.tenant_id),
-                user_id=str(user.user_id),
+                card_name=ocr_name, search_client=search_client,
+                tenant_id=tenant_id, user_id=user_id,
             )
             if resolved:
                 canonical_name = resolved
                 result["canonical_name"] = resolved
 
-        # Semantic fallback for Pre-Modern cards (no set code in footer).
-        # Use canonical_name if we resolved it, otherwise use OCR text.
+        # Fase 4b: semantic fallback para cartas Pre-Modern
         set_info = result.get("set_info") or {}
         if canonical_name and not set_info.get("set_code"):
             result["set_info"] = await _semantic_fallback(
                 card_name=canonical_name,
                 set_info=result.get("set_info"),
             )
+    finally:
+        await search_client.close()
 
     return result
 

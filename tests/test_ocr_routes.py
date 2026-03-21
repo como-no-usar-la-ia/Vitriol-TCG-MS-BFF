@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser
 from bff_service.api.routes.ocr import router as ocr_router
+import bff_service.api.routes.ocr as ocr_module
 
 
 # ================================================================================
@@ -49,6 +50,16 @@ def app_with_auth(mock_user: CurrentUser) -> FastAPI:
 def sample_image_base64():
     """Create a sample base64 image data URL."""
     return "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+
+
+@pytest.fixture(autouse=True)
+def _reset_sets_cache():
+    """Resetear caché de set codes entre tests."""
+    ocr_module._sets_cache = None
+    ocr_module._sets_cache_timestamp = 0.0
+    yield
+    ocr_module._sets_cache = None
+    ocr_module._sets_cache_timestamp = 0.0
 
 
 # ================================================================================
@@ -611,6 +622,7 @@ class TestCollectorNumberNonEnglish:
             mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
             mock_search.find_by_set_and_number = AsyncMock(return_value=mock_found_card)
             mock_search.search = AsyncMock(return_value=mock_search_result)
+            mock_search.find_by_any_translated_name = AsyncMock(return_value=[])
             mock_search.close = AsyncMock()
             MockSearch.return_value = mock_search
 
@@ -959,3 +971,173 @@ class TestAnyLangFallback:
             assert response.status_code == 200
             # any-lang fallback must NOT be called when set_code is present
             mock_search.find_by_any_translated_name.assert_not_called()
+
+
+class TestEnglishFuzzyFallback:
+    """Tests para la Fase 2c: corrección fuzzy de nombres en inglés.
+
+    Con Tesseract, los nombres en inglés pueden tener ruido (tokens de maná,
+    sustituciones de caracteres). _resolve_english_name_fuzzy corrige el texto
+    buscando el nombre más cercano en el catálogo antes de la Fase 4.
+    """
+
+    def _make_ocr_response(self, text: str, lang: str = "en") -> dict:
+        return {
+            "text": text,
+            "confidence": 0.85,
+            "processing_time_ms": 120.0,
+            "candidates": [{"text": text, "confidence": 0.85, "bbox": None}],
+            "region_used": "auto",
+            "image_dimensions": [756, 1058],
+            "detected_language": lang,
+            "set_info": {
+                "set_code": "LTR",
+                "collector_number": "60",
+                "set_code_candidates": ["LTR"],
+                "raw_text": "LTR 60",
+            },
+        }
+
+    def test_english_fuzzy_corrects_noisy_name(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Si el OCR devuelve ruido en inglés, se corrige al nombre canónico."""
+        mock_ocr_response = self._make_ocr_response("Lghtning Bolt", lang="en")
+        mock_search_result = {"items": [{"name": "Lightning Bolt", "confidence": 0.95}]}
+        mock_sets_response = {"sets": [{"set_id": "LTR", "card_count": 300}]}
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value=mock_search_result)
+            mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
+            mock_search.find_by_set_and_number = AsyncMock(return_value={"name": "Lightning Bolt"})
+            mock_search.find_by_translated_name = AsyncMock(return_value=[])
+            mock_search.find_by_any_translated_name = AsyncMock(return_value=[])
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["text"] == "Lightning Bolt"
+        assert data.get("canonical_name") == "Lightning Bolt"
+
+    def test_english_fuzzy_no_match_keeps_original(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Si no hay match en el catálogo, se mantiene el texto OCR original."""
+        mock_ocr_response = self._make_ocr_response("Correct Card Name", lang="en")
+        mock_sets_response = {"sets": [{"set_id": "LTR", "card_count": 300}]}
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value={"items": []})
+            mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
+            mock_search.find_by_set_and_number = AsyncMock(return_value=None)
+            mock_search.find_by_translated_name = AsyncMock(return_value=[])
+            mock_search.find_by_any_translated_name = AsyncMock(return_value=[])
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["text"] == "Correct Card Name"
+
+    def test_english_fuzzy_skipped_for_non_english(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Para cartas no inglesas, la Fase 2c no corre (evita búsqueda redundante)."""
+        mock_ocr_response = self._make_ocr_response("Rayo de luz", lang="es")
+        mock_ocr_response["set_info"] = None
+        mock_sets_response = {"sets": []}
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(return_value={"items": []})
+            mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
+            mock_search.find_by_translated_name = AsyncMock(return_value=[])
+            mock_search.find_by_any_translated_name = AsyncMock(return_value=[])
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+        assert response.status_code == 200
+        # Para es, search NO debe llamarse para la Fase 2c (puede llamarse para Fase 2b)
+        # Lo verificamos indirectamente: el texto no fue "corregido" a nada del catálogo
+        data = response.json()
+        assert data["text"] == "Rayo de luz"
+
+    def test_english_fuzzy_failure_is_graceful(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """Si search falla en la Fase 2c, el endpoint retorna 200 con el texto original."""
+        mock_ocr_response = self._make_ocr_response("Force of Will", lang="en")
+        mock_sets_response = {"sets": [{"set_id": "LTR", "card_count": 300}]}
+
+        with (
+            patch("bff_service.api.routes.ocr.OCRServiceClient") as MockOCR,
+            patch("bff_service.api.routes.ocr.SearchServiceClient") as MockSearch,
+        ):
+            mock_ocr = MagicMock()
+            mock_ocr.extract_text = AsyncMock(return_value=mock_ocr_response)
+            mock_ocr.close = AsyncMock()
+            MockOCR.return_value = mock_ocr
+
+            mock_search = MagicMock()
+            mock_search.search = AsyncMock(side_effect=Exception("search service down"))
+            mock_search.get_sets = AsyncMock(return_value=mock_sets_response)
+            mock_search.find_by_set_and_number = AsyncMock(return_value=None)
+            mock_search.find_by_translated_name = AsyncMock(return_value=[])
+            mock_search.find_by_any_translated_name = AsyncMock(return_value=[])
+            mock_search.close = AsyncMock()
+            MockSearch.return_value = mock_search
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={"image": sample_image_base64, "region": "auto"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["text"] == "Force of Will"
