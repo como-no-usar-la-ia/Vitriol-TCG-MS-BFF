@@ -452,17 +452,27 @@ async def _resolve_canonical_name_any(
         best_lang = None
         for item in items:
             english_name = item.get("name", "")
+
+            # Inglés primero: si el OCR leyó el nombre en inglés, debe ganar
+            if english_name:
+                score = fuzz.token_sort_ratio(card_name.lower(), english_name.lower())
+                if score > best_score:
+                    best_score = score
+                    best_canonical = english_name
+                    best_lang = "en"
+
             for lang in ("es", "fr", "it", "pt", "de"):
                 printed = item.get(f"printed_name_{lang}", "")
                 if not printed:
                     continue
-                # Ignorar si el "nombre traducido" es idéntico al nombre inglés
+                # Ignorar si el nombre traducido es idéntico al nombre inglés:
+                # ej. guild names de Ravnica tienen printed_name_pt = "Simic Cluestone"
                 if printed.lower() == english_name.lower():
                     continue
                 score = fuzz.token_sort_ratio(card_name.lower(), printed.lower())
                 if score > best_score:
                     best_score = score
-                    best_canonical = item.get("name")
+                    best_canonical = english_name
                     best_lang = lang
 
         if best_score >= 60 and best_canonical:
