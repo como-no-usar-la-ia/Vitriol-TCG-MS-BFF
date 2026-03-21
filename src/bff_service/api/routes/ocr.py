@@ -440,14 +440,24 @@ async def _resolve_canonical_name_any(
         if not items:
             return None, None
 
-        # Buscar en todos los idiomas no-inglés (traducidos)
+        # Buscar en todos los idiomas no-inglés (traducidos).
+        # Se usan dos umbrales distintos:
+        #   ≥80%: resolución + idioma confirmado
+        #   ≥60%: resolución sin idioma (el nombre inglés es correcto pero no sabemos el idioma)
+        # Se ignora la columna si el nombre traducido es idéntico al nombre inglés
+        # (ej: guild names de Ravnica que son iguales en todas las lenguas → falso positivo).
+        _LANG_CONFIRM_THRESHOLD = 80
         best_score = 0
         best_canonical = None
         best_lang = None
         for item in items:
+            english_name = item.get("name", "")
             for lang in ("es", "fr", "it", "pt", "de"):
                 printed = item.get(f"printed_name_{lang}", "")
                 if not printed:
+                    continue
+                # Ignorar si el "nombre traducido" es idéntico al nombre inglés
+                if printed.lower() == english_name.lower():
                     continue
                 score = fuzz.token_sort_ratio(card_name.lower(), printed.lower())
                 if score > best_score:
@@ -456,11 +466,13 @@ async def _resolve_canonical_name_any(
                     best_lang = lang
 
         if best_score >= 60 and best_canonical:
+            # Solo asignamos idioma si el match es suficientemente confiable
+            resolved_lang = best_lang if best_score >= _LANG_CONFIRM_THRESHOLD else "en"
             logger.info(
                 "Resolved canonical name via any-lang: '%s' -> '%s' (%s, score=%d%%)",
-                card_name, best_canonical, best_lang, best_score,
+                card_name, best_canonical, resolved_lang, best_score,
             )
-            return best_canonical, best_lang
+            return best_canonical, resolved_lang
 
         # Ninguna columna traducida hizo match: el nombre es inglés
         if items:
