@@ -1,15 +1,8 @@
 """Database package for BFF Service."""
 
 # Re-export modelos compartidos desde mtcg_common
-from mtcg_common.db.models import AuthUser, Base, Tenant, TokenType, UserRole
-
-# Modelos propios del BFF (eventualmente se mueven al Auth Service)
-from bff_service.db.models import (
-    AuthAuditLog,
-    AuthOneTimeToken,
-    AuthRefreshToken,
-    AuditLog,
-)
+# Modelos propios del BFF
+from bff_service.db.models import AuditLog
 from bff_service.db.session import (
     async_session_maker,
     close_db,
@@ -18,6 +11,7 @@ from bff_service.db.session import (
     get_session_maker,
     init_db,
 )
+from mtcg_common.db.models import AuthUser, Base, Tenant, TokenType, UserRole
 
 __all__ = [
     # Modelos compartidos (de mtcg_common)
@@ -27,9 +21,6 @@ __all__ = [
     "TokenType",
     "Base",
     # Modelos propios del BFF
-    "AuthRefreshToken",
-    "AuthOneTimeToken",
-    "AuthAuditLog",
     "AuditLog",
     # Session management
     "async_session_maker",

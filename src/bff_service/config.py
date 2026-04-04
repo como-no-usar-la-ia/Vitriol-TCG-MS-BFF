@@ -127,6 +127,10 @@ class Settings(BaseServiceSettings):
         default_factory=lambda: os.environ.get("BFF_RULES_SERVICE_URL", "http://localhost:8007"),
         description="Rules service base URL",
     )
+    auth_service_url: str = Field(
+        default_factory=lambda: os.environ.get("BFF_AUTH_SERVICE_URL", "http://localhost:8008"),
+        description="Auth service base URL",
+    )
 
     # Timeout for service calls - reads from BFF_SERVICE_TIMEOUT_SECONDS env var
     service_timeout_seconds: float = Field(
@@ -297,62 +301,6 @@ class Settings(BaseServiceSettings):
     rate_limit_cleanup_interval: int = Field(
         default_factory=lambda: int(os.environ.get("BFF_RATE_LIMIT_CLEANUP_INTERVAL", "100")),
         description="Number of checks before running rate limit cleanup",
-    )
-    auth_rate_limit_cleanup_interval: int = Field(
-        default_factory=lambda: int(os.environ.get("BFF_AUTH_RATE_LIMIT_CLEANUP_INTERVAL", "100")),
-        description="Number of checks before running auth rate limit cleanup",
-    )
-
-    # Auth Rate Limiting - reads from BFF_AUTH_RATE_LIMIT_* env vars
-    auth_rate_limit_max_per_ip: int = Field(
-        default_factory=lambda: int(os.environ.get("BFF_AUTH_RATE_LIMIT_MAX_PER_IP", "10")),
-        description="Max failed auth attempts per IP per window (default 10)",
-    )
-    auth_rate_limit_max_per_email: int = Field(
-        default_factory=lambda: int(os.environ.get("BFF_AUTH_RATE_LIMIT_MAX_PER_EMAIL", "5")),
-        description="Max failed auth attempts per email per window (default 5)",
-    )
-    auth_rate_limit_window_seconds: int = Field(
-        default_factory=lambda: int(os.environ.get("BFF_AUTH_RATE_LIMIT_WINDOW_SECONDS", "900")),
-        description="Auth rate limit window in seconds (default 900 = 15 min)",
-    )
-    auth_rate_limit_lockout_seconds: int = Field(
-        default_factory=lambda: int(os.environ.get("BFF_AUTH_RATE_LIMIT_LOCKOUT_SECONDS", "3600")),
-        description="Auth lockout duration in seconds (default 3600 = 1 hour)",
-    )
-
-    # Email - reads from EMAIL_* env vars
-    email_provider: str = Field(
-        default_factory=lambda: os.environ.get("EMAIL_PROVIDER", "smtp"),
-        description="Email provider: smtp (Mailpit) o resend",
-    )
-    email_from: str = Field(
-        default_factory=lambda: os.environ.get("EMAIL_FROM", "correo-redactado@example.invalid"),
-        description="Dirección remitente de los emails",
-    )
-    email_smtp_host: str = Field(
-        default_factory=lambda: os.environ.get("EMAIL_SMTP_HOST", "localhost"),
-        description="Host SMTP (Mailpit en dev)",
-    )
-    email_smtp_port: int = Field(
-        default_factory=lambda: int(os.environ.get("EMAIL_SMTP_PORT", "1025")),
-        description="Puerto SMTP (1025 para Mailpit)",
-    )
-    resend_api_key: str = Field(
-        default_factory=lambda: os.environ.get("RESEND_API_KEY", ""),
-        description="API key de Resend (solo EMAIL_PROVIDER=resend)",
-    )
-    frontend_base_url: str = Field(
-        default_factory=lambda: os.environ.get("FRONTEND_BASE_URL", "http://localhost:3000"),
-        description="URL base del frontend SvelteKit para links en emails",
-    )
-    password_reset_token_expire_minutes: int = Field(
-        default=30,
-        description="Minutos de validez del token de reset de contraseña",
-    )
-    email_verification_token_expire_hours: int = Field(
-        default=48,
-        description="Horas de validez del token de verificación de email",
     )
 
     @field_validator("jwt_secret_key")
