@@ -1,7 +1,10 @@
 """Tests for cache service and backends."""
 
 from collections.abc import Generator
+from datetime import UTC as datetime_UTC
+from datetime import datetime, timedelta
 import os
+from unittest.mock import patch
 
 import pytest
 
@@ -56,16 +59,16 @@ class TestMemoryCacheBackend:
     @pytest.mark.asyncio
     async def test_set_with_ttl(self, memory_backend):
         """Test setting a value with TTL."""
-        import time
-
         await memory_backend.set("key2", b"value2", ttl_seconds=1)
         value = await memory_backend.get("key2")
         assert value == b"value2"
 
-        # Wait for expiration
-        time.sleep(2)
-        value = await memory_backend.get("key2")
-        assert value is None
+        # Simular paso del tiempo sin sleep
+        with patch("bff_service.api.middleware.cache.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime.now(datetime_UTC) + timedelta(seconds=2)
+            mock_dt.UTC = datetime_UTC
+            value = await memory_backend.get("key2")
+            assert value is None
 
     @pytest.mark.asyncio
     async def test_delete(self, memory_backend):
@@ -119,15 +122,16 @@ class TestCacheService:
     @pytest.mark.asyncio
     async def test_set_with_custom_ttl(self, memory_cache):
         """Test setting a value with custom TTL."""
-        import time
-
         await memory_cache.set("ttl:key", {"data": "value"}, ttl_seconds=1)
         value = await memory_cache.get("ttl:key")
         assert value == {"data": "value"}
 
-        time.sleep(2)
-        value = await memory_cache.get("ttl:key")
-        assert value is None
+        # Simular paso del tiempo sin sleep
+        with patch("bff_service.api.middleware.cache.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime.now(datetime_UTC) + timedelta(seconds=2)
+            mock_dt.UTC = datetime_UTC
+            value = await memory_cache.get("ttl:key")
+            assert value is None
 
     @pytest.mark.asyncio
     async def test_delete(self, memory_cache):

@@ -20,17 +20,6 @@ def test_app() -> Generator:
 
 
 @pytest.fixture
-def mock_user() -> CurrentUser:
-    """Create mock authenticated user."""
-    return CurrentUser(
-        tenant_id=str(uuid.UUID("00000000-0000-0000-0000-000000000001")),
-        user_id=str(uuid.UUID("00000000-0000-0000-0000-000000000002")),
-        email="test@example.com",
-        role="user",
-    )
-
-
-@pytest.fixture
 def client(test_app, mock_user) -> Generator[TestClient, None, None]:
     """Create test client with auth bypass."""
     async def override_get_current_user():
@@ -89,7 +78,7 @@ class TestLibraryProxyRoutes:
 
     @pytest.mark.asyncio
     async def test_list_items_with_filters(self, client: TestClient) -> None:
-        """Test listing items with filters."""
+        """Test listing items with filters returns proper structure."""
         mock_response = {"items": [], "total": 0, "page": 1, "limit": 25}
 
         with patch(
@@ -101,6 +90,11 @@ class TestLibraryProxyRoutes:
             )
 
             assert response.status_code == 200
+            data = response.json()
+            assert data["total"] == 0
+            assert data["items"] == []
+            assert "page" in data
+            assert "limit" in data
 
     # ========================================================================
     # Add Item
@@ -196,7 +190,7 @@ class TestLibraryProxyRoutes:
 
     @pytest.mark.asyncio
     async def test_move_item_success(self, client: TestClient) -> None:
-        """Test moving item to location."""
+        """Test moving item to location with body validation."""
         from datetime import datetime
         mock_item = {
             "id": "item-1",
@@ -222,6 +216,10 @@ class TestLibraryProxyRoutes:
             )
 
             assert response.status_code == 200
+            data = response.json()
+            assert data["location_id"] == "loc-1"
+            assert data["location_name"] == "Binder 1"
+            assert data["id"] == "item-1"
 
     # ========================================================================
     # Locations

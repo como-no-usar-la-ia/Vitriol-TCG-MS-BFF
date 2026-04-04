@@ -19,17 +19,6 @@ def test_app() -> Generator:
 
 
 @pytest.fixture
-def mock_user() -> CurrentUser:
-    """Create mock authenticated user."""
-    return CurrentUser(
-        tenant_id=str(uuid.UUID("00000000-0000-0000-0000-000000000001")),
-        user_id=str(uuid.UUID("00000000-0000-0000-0000-000000000002")),
-        email="test@example.com",
-        role="user",
-    )
-
-
-@pytest.fixture
 def client(test_app, mock_user) -> Generator[TestClient, None, None]:
     """Create test client with auth bypass."""
     async def override_get_current_user():

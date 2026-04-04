@@ -100,8 +100,7 @@ BFF_BASE_URL = BFF_SERVICE_URL if USE_NGINX else f"{BFF_SERVICE_URL}/api/v1"
 TEST_TENANT_CODE = "default"
 TEST_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 
-# Resolved tenant ID (set in fixture)
-TEST_TENANT_ID = None
+# Resolved tenant ID (inyectado via fixture resolve_tenant_id, no usar global)
 
 
 # ================================================================================
@@ -272,9 +271,6 @@ async def resolve_tenant_id(
         tenant_id = str(tenant_row[0])
 
     # Store globally for other fixtures to use
-    global TEST_TENANT_ID
-    TEST_TENANT_ID = tenant_id
-
     return tenant_id
 
 
@@ -285,7 +281,7 @@ async def resolve_tenant_id(
 @pytest_asyncio.fixture(scope="function")
 async def catalog_client(
     verify_catalog_service,
-    resolve_tenant_id,
+    resolve_tenant_id: str,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Catalog Service.
 
@@ -300,7 +296,7 @@ async def catalog_client(
         # Add default headers for tenant/user context
         # Use resolved UUID tenant ID, not code string
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_ID,
+            "X-Tenant-ID": resolve_tenant_id,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -309,7 +305,7 @@ async def catalog_client(
 @pytest_asyncio.fixture(scope="function")
 async def library_client(
     verify_library_service,
-    resolve_tenant_id,
+    resolve_tenant_id: str,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Library Service.
 
@@ -322,7 +318,7 @@ async def library_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_ID,
+            "X-Tenant-ID": resolve_tenant_id,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -331,7 +327,7 @@ async def library_client(
 @pytest_asyncio.fixture(scope="function")
 async def search_client(
     verify_search_service,
-    resolve_tenant_id,
+    resolve_tenant_id: str,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Search Service.
 
@@ -343,7 +339,7 @@ async def search_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_ID,
+            "X-Tenant-ID": resolve_tenant_id,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client
@@ -352,7 +348,7 @@ async def search_client(
 @pytest_asyncio.fixture(scope="function")
 async def ingest_client(
     verify_ingest_service,
-    resolve_tenant_id,
+    resolve_tenant_id: str,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create HTTP client for Ingest Service.
 
@@ -364,7 +360,7 @@ async def ingest_client(
         timeout=httpx.Timeout(30.0),
     ) as client:
         client.headers.update({
-            "X-Tenant-ID": TEST_TENANT_ID,
+            "X-Tenant-ID": resolve_tenant_id,
             "X-User-ID": str(TEST_USER_ID),
         })
         yield client

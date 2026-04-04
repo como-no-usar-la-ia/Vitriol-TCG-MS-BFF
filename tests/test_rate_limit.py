@@ -9,19 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bff_service.main import create_app
-from bff_service.api.dependencies import CurrentUser, get_current_user
+from bff_service.api.dependencies import CurrentUser
 from bff_service.api.middleware.rate_limit import MemoryRateLimiter, RateLimitResult
-
-
-@pytest.fixture
-def mock_user() -> CurrentUser:
-    """Create mock authenticated user."""
-    return CurrentUser(
-        tenant_id=UUID("00000000-0000-0000-0000-000000000001"),
-        user_id=UUID("00000000-0000-0000-0000-000000000002"),
-        email="test@example.com",
-        role="user",
-    )
 
 
 @pytest.fixture

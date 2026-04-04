@@ -105,7 +105,7 @@ class TestExecuteOperation:
 
     @pytest.mark.asyncio
     async def test_execute_get_operation_catalog(self, service: BatchService) -> None:
-        """Test executing GET operation against catalog."""
+        """Test executing GET operation against catalog with correct call parameters."""
         from bff_service.api.schemas.batch import BatchOperation
 
         operation = BatchOperation(
@@ -116,17 +116,28 @@ class TestExecuteOperation:
             params={"name": "Lightning Bolt"},
         )
 
+        tenant_id = str(uuid4())
+        user_id = str(uuid4())
+
         result = await service._execute_operation(
             operation,
-            tenant_id=str(uuid4()),
-            user_id=str(uuid4()),
+            tenant_id=tenant_id,
+            user_id=user_id,
         )
 
+        # Verifica resultado completo del wrapper
         assert result.success is True
         assert result.operation_id == "op1"
         assert result.status_code == 200
-        assert result.data == {"id": "card1"}
         assert result.duration_ms > 0
+
+        # Verifica que se llamó al cliente correcto con los parámetros correctos
+        service._catalog_client.get.assert_called_once()
+        call = service._catalog_client.get.call_args
+        assert call.args[0] == "/catalog/items"  # path es primer arg posicional
+        assert call.kwargs["params"] == {"name": "Lightning Bolt"}
+        assert call.kwargs["tenant_id"] == tenant_id
+        assert call.kwargs["user_id"] == user_id
 
     @pytest.mark.asyncio
     async def test_execute_post_operation_library(self, service: BatchService) -> None:

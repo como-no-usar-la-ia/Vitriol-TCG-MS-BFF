@@ -1,12 +1,16 @@
-"""SQLAlchemy models for authentication tables."""
+"""SQLAlchemy models for authentication tables.
+
+Modelos compartidos (AuthUser, Tenant, UserRole, TokenType) se importan
+de mtcg_common. Este módulo solo contiene modelos propios del BFF/Auth Service.
+"""
 
 from datetime import UTC, datetime, timedelta
-from enum import Enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from mtcg_common.db.models import AuthUser, Base, Tenant, TokenType, UserRole
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
 def utc_now() -> datetime:
@@ -14,114 +18,18 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class Base(DeclarativeBase):
-    """Base class for all models."""
-
-    pass
-
-
-class UserRole(str, Enum):
-    """User roles for authorization."""
-
-    USER = "user"
-    ADMIN = "admin"
-
-    def __str__(self) -> str:
-        return self.value
-
-
-class Tenant(Base):
-    """Tenant table for multi-tenancy support.
-
-    Maps to: tenant
-    """
-
-    __tablename__ = "tenant"
-
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
-
-
-class AuthUser(Base):
-    """User table - email/password authentication.
-
-    Maps to: auth_user
-    """
-
-    __tablename__ = "auth_user"
-
-    # Primary key
-    id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
-    )
-
-    # Tenant and user identification
-    tenant_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=False, default=uuid4
-    )
-    user_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=False, default=uuid4
-    )
-
-    # Authentication
-    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-
-    # User info
-    full_name: Mapped[str | None] = mapped_column(String(255))
-    role: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="user"
-    )
-    avatar_id: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="mercury"
-    )
-
-    # Account status
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    # Timestamps
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    # Relationships
-    refresh_tokens: Mapped[list["AuthRefreshToken"]] = relationship(
-        "AuthRefreshToken",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    audit_logs: Mapped[list["AuthAuditLog"]] = relationship(
-        "AuthAuditLog",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-
-
-class TokenType(str, Enum):
-    """Tipos de one-time tokens."""
-
-    PASSWORD_RESET = "password_reset"
-    EMAIL_VERIFICATION = "email_verification"
-
-    def __str__(self) -> str:
-        return self.value
+# Re-exportar modelos compartidos para backwards compatibility
+__all__ = [
+    "AuthUser",
+    "Tenant",
+    "UserRole",
+    "TokenType",
+    "Base",
+    "AuthOneTimeToken",
+    "AuthRefreshToken",
+    "AuthAuditLog",
+    "AuditLog",
+]
 
 
 class AuthOneTimeToken(Base):
@@ -202,7 +110,9 @@ class AuthRefreshToken(Base):
     last_used_user_agent: Mapped[str | None] = mapped_column(String(500))
 
     # Relationships
-    user: Mapped["AuthUser"] = relationship("AuthUser", back_populates="refresh_tokens")
+    user: Mapped["AuthUser"] = relationship(
+        "AuthUser", foreign_keys=[user_id]
+    )
 
 
 class AuthAuditLog(Base):
@@ -244,7 +154,9 @@ class AuthAuditLog(Base):
     )
 
     # Relationships
-    user: Mapped["AuthUser"] = relationship("AuthUser", back_populates="audit_logs")
+    user: Mapped["AuthUser"] = relationship(
+        "AuthUser", foreign_keys=[user_id]
+    )
 
 
 class AuditLog(Base):

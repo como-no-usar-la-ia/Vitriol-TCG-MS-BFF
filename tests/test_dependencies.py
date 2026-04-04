@@ -111,40 +111,21 @@ class TestGetCurrentUserOptional:
         assert user.role == "user"
 
     @pytest.mark.asyncio
-    async def test_get_current_user_optional_without_user_id(self) -> None:
-        """Test get_current_user_optional returns None when user_id missing."""
-        request = MagicMock(spec=Request)
-        # Don't set user_id - use hasattr to return False
-        type(request.state).user_id = None  # type: ignore
-        request.state.tenant_id = "tenant-456"
-        request.state.email = "test@example.com"
-
-        user = await get_current_user_optional(request)
-
-        assert user is None
-
-    @pytest.mark.asyncio
-    async def test_get_current_user_optional_without_tenant_id(self) -> None:
-        """Test get_current_user_optional returns None when tenant_id missing."""
-        request = MagicMock(spec=Request)
-        request.state.user_id = "user-123"
-        type(request.state).tenant_id = None  # type: ignore
-        request.state.email = "test@example.com"
-
-        user = await get_current_user_optional(request)
-
-        assert user is None
-
-    @pytest.mark.asyncio
-    async def test_get_current_user_optional_without_email(self) -> None:
-        """Test get_current_user_optional returns None when email missing."""
+    @pytest.mark.parametrize("missing_field", [
+        "user_id",
+        "tenant_id",
+        "email",
+    ])
+    async def test_get_current_user_optional_missing_field_returns_none(self, missing_field: str) -> None:
+        """Test que retorna None cuando falta un campo obligatorio."""
         request = MagicMock(spec=Request)
         request.state.user_id = "user-123"
         request.state.tenant_id = "tenant-456"
-        type(request.state).email = None  # type: ignore
+        request.state.email = "test@example.com"
+        # Invalidar el campo bajo test
+        delattr(request.state, missing_field)
 
         user = await get_current_user_optional(request)
-
         assert user is None
 
     @pytest.mark.asyncio
@@ -204,39 +185,18 @@ class TestGetCurrentUser:
         assert user.role == "user"
 
     @pytest.mark.asyncio
-    async def test_get_current_user_without_user_id_raises_401(self) -> None:
-        """Test get_current_user raises 401 when user_id missing."""
-        request = MagicMock(spec=Request)
-        type(request.state).user_id = None  # type: ignore
-        request.state.tenant_id = "tenant-456"
-        request.state.email = "test@example.com"
-
-        with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request)
-
-        assert exc_info.value.status_code == 401
-        assert exc_info.value.detail == "Not authenticated"
-
-    @pytest.mark.asyncio
-    async def test_get_current_user_without_tenant_id_raises_401(self) -> None:
-        """Test get_current_user raises 401 when tenant_id missing."""
-        request = MagicMock(spec=Request)
-        request.state.user_id = "user-123"
-        type(request.state).tenant_id = None  # type: ignore
-        request.state.email = "test@example.com"
-
-        with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request)
-
-        assert exc_info.value.status_code == 401
-
-    @pytest.mark.asyncio
-    async def test_get_current_user_without_email_raises_401(self) -> None:
-        """Test get_current_user raises 401 when email missing."""
+    @pytest.mark.parametrize("missing_field", [
+        "user_id",
+        "tenant_id",
+        "email",
+    ])
+    async def test_get_current_user_missing_field_raises_401(self, missing_field: str) -> None:
+        """Test que levanta 401 cuando falta un campo obligatorio."""
         request = MagicMock(spec=Request)
         request.state.user_id = "user-123"
         request.state.tenant_id = "tenant-456"
-        type(request.state).email = None  # type: ignore
+        request.state.email = "test@example.com"
+        delattr(request.state, missing_field)
 
         with pytest.raises(HTTPException) as exc_info:
             await get_current_user(request)

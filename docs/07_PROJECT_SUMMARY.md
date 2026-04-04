@@ -1,8 +1,8 @@
 # BFF API Gateway - Resumen del Proyecto
 
-**Fecha:** 2026-03-15
+**Fecha:** 2026-03-17
 **Versión:** 0.1.0
-**Estado:** ✅ Fase 8 + Seguridad + Deckbuilder + OCR + DeckCard + Proxy PDF Completados
+**Estado:** ✅ Fase 8 + Seguridad + Deckbuilder + OCR + DeckCard + Proxy PDF + OCR Performance v3 Completados
 
 ---
 
@@ -86,6 +86,7 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 | 10 | Deckbuilder + OCR | ✅ | deck.py, ocr.py, rules.py |
 | 11 | Importación de colecciones | ✅ | import_service.py, library.py (import endpoints) |
 | 12 | DeckCard + Proxy PDF | ✅ | deck.py (DeckCard CRUD), proxy_generator.py |
+| 13 | OCR Performance v3 | ✅ | ocr.py: cache set codes, asyncio.gather fases 2+3, _best_fuzzy_match |
 
 ---
 
@@ -244,6 +245,7 @@ El BFF API Gateway es un Backend For Frontend que actúa como puerta de entrada 
 | test_deck_client.py | ~30 | LibraryServiceClient deck methods |
 | test_import_routes.py | 11 | Importación CSV/XLSX |
 | test_proxy_generator.py | 13 | Motor PDF de proxies |
+| test_ocr_routes.py | 28 | OCR pipeline completo (cache set codes, fases paralelas) |
 | **TOTAL** | **~953** | **100% passing** |
 
 ---
@@ -435,6 +437,7 @@ Response(content=pdf_bytes, media_type="application/pdf")
 - DeckCard CRUD (lista abstracta del mazo)
 - Proxy PDF generator
 - Importación CSV/XLSX
+- OCR Performance v3: cache set codes TTL 300s, asyncio.gather fases 2+3, _best_fuzzy_match, single SearchServiceClient
 
 ### Pendiente
 - **Flutter Chunk 4**: rediseño Deck Detail con DeckCard
@@ -470,7 +473,7 @@ mypy src/
 
 ---
 
-**Última actualización:** 2026-03-15
+**Última actualización:** 2026-03-17
 **Tests:** ~953/~953 passing
 **Endpoints:** ~62 implementados
 **Dependencias nuevas:** fpdf2 2.8.7, Pillow 12.1.1, openpyxl, thefuzz

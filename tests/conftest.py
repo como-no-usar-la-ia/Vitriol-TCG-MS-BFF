@@ -3,7 +3,6 @@
 from collections.abc import AsyncGenerator, Generator
 from unittest.mock import AsyncMock, MagicMock
 import os
-from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,14 +58,31 @@ def db_session():
 
 @pytest.fixture
 def mock_user():
-    """Create a mock user for testing."""
+    """Create a mock user for testing.
+
+    Centralized fixture — do NOT redefine locally in test files.
+    CurrentUser expects str for user_id/tenant_id (from JWT claims).
+    """
     from bff_service.api.dependencies import CurrentUser
 
     return CurrentUser(
-        user_id=UUID("00000000-0000-0000-0000-000000000001"),
-        tenant_id=UUID("00000000-0000-0000-0000-000000000001"),
+        user_id="00000000-0000-0000-0000-000000000001",
+        tenant_id="00000000-0000-0000-0000-000000000001",
         email="test@example.com",
         role="user",
+    )
+
+
+@pytest.fixture
+def mock_admin_user():
+    """Create a mock admin user for testing."""
+    from bff_service.api.dependencies import CurrentUser
+
+    return CurrentUser(
+        user_id="00000000-0000-0000-0000-000000000002",
+        tenant_id="00000000-0000-0000-0000-000000000001",
+        email="admin@example.com",
+        role="admin",
     )
 
 
@@ -107,14 +123,6 @@ async def async_client(app) -> AsyncGenerator[AsyncClient, None]:
     """
     async with AsyncClient(app=app, base_url="http://test") as ac:
         yield ac
-
-
-@pytest.fixture
-def test_app(app):
-    """Create FastAPI app instance for testing without rate limiting."""
-    # Ensure rate limiting is disabled
-    os.environ["BFF_RATE_LIMIT_ENABLED"] = "false"
-    return app
 
 
 @pytest.fixture

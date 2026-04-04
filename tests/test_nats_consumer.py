@@ -41,6 +41,43 @@ def consumer(mock_js):
     return WebSocketBroadcastConsumer(mock_js)
 
 
+def make_nats_msg(
+    event_type: str = "evt.library.item_added.v1",
+    user_id: str | None = "user-123",
+    tenant_id: str = "tenant-456",
+    payload: dict | None = None,
+    correlation_id: str = "corr-123",
+    raw_data: bytes | None = None,
+) -> MagicMock:
+    """Factory para crear mocks de mensajes NATS con defaults sensatos.
+
+    Args:
+        event_type: Tipo de evento NATS.
+        user_id: ID de usuario (None simula evento sin user).
+        tenant_id: ID de tenant.
+        payload: Datos del evento (default: {"item_id": "item-789"}).
+        correlation_id: ID de correlación.
+        raw_data: Si se pasa, usa esto como data cruda (ignora los demás campos).
+    """
+    msg = MagicMock()
+    if raw_data is not None:
+        msg.data = raw_data
+    else:
+        event_data = {
+            "event_type": event_type,
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+            "payload": payload or {"item_id": "item-789"},
+            "occurred_at": datetime.now(UTC).isoformat(),
+            "correlation_id": correlation_id,
+        }
+        msg.data = json.dumps(event_data).encode()
+    msg.subject = event_type
+    msg.ack = AsyncMock()
+    msg.nak = AsyncMock()
+    return msg
+
+
 # ================================================================================
 # Consumer Init Tests
 # ================================================================================
@@ -131,22 +168,10 @@ class TestMessageProcessing:
         self, consumer: WebSocketBroadcastConsumer, mock_manager, reset_manager
     ) -> None:
         """Test processing library item_added event."""
-        # Create mock message
-        msg = MagicMock()
-        event_data = {
-            "event_type": "evt.library.item_added.v1",
-            "user_id": "user-123",
-            "tenant_id": "tenant-456",
-            "payload": {
-                "item_id": "item-789",
-                "card_name": "Lightning Bolt",
-            },
-            "occurred_at": datetime.now(UTC).isoformat(),
-            "correlation_id": "corr-123",
-        }
-        msg.data = json.dumps(event_data).encode()
-        msg.subject = "evt.library.item_added.v1"
-        msg.ack = AsyncMock()
+        msg = make_nats_msg(
+            event_type="evt.library.item_added.v1",
+            payload={"item_id": "item-789", "card_name": "Lightning Bolt"},
+        )
 
         # Mock broadcast to return 1 recipient (must be async)
         mock_broadcast = AsyncMock(return_value=1)
@@ -165,19 +190,10 @@ class TestMessageProcessing:
         self, consumer: WebSocketBroadcastConsumer, mock_manager, reset_manager
     ) -> None:
         """Test processing catalog resolved event."""
-        msg = MagicMock()
-        event_data = {
-            "event_type": "evt.catalog.resolved.v1",
-            "user_id": "user-123",
-            "tenant_id": "tenant-456",
-            "payload": {
-                "card_id": "card-abc",
-            },
-            "occurred_at": datetime.now(UTC).isoformat(),
-        }
-        msg.data = json.dumps(event_data).encode()
-        msg.subject = "evt.catalog.resolved.v1"
-        msg.ack = AsyncMock()
+        msg = make_nats_msg(
+            event_type="evt.catalog.resolved.v1",
+            payload={"card_id": "card-abc"},
+        )
 
         mock_broadcast = AsyncMock(return_value=2)
         with patch.object(mock_manager, "broadcast_to_user", mock_broadcast):
@@ -191,16 +207,7 @@ class TestMessageProcessing:
         self, consumer: WebSocketBroadcastConsumer, reset_manager
     ) -> None:
         """Test processing event without user_id gets acked but skipped."""
-        msg = MagicMock()
-        event_data = {
-            "event_type": "evt.library.item_added.v1",
-            "user_id": None,  # No user_id
-            "tenant_id": "tenant-456",
-            "payload": {},
-        }
-        msg.data = json.dumps(event_data).encode()
-        msg.subject = "evt.library.item_added.v1"
-        msg.ack = AsyncMock()
+        msg = make_nats_msg(user_id=None, payload={})
 
         await consumer._process_message(msg)
 
@@ -214,16 +221,7 @@ class TestMessageProcessing:
         self, consumer: WebSocketBroadcastConsumer, reset_manager
     ) -> None:
         """Test processing event not in our subject list."""
-        msg = MagicMock()
-        event_data = {
-            "event_type": "evt.unknown.event.v1",
-            "user_id": "user-123",
-            "tenant_id": "tenant-456",
-            "payload": {},
-        }
-        msg.data = json.dumps(event_data).encode()
-        msg.subject = "evt.unknown.event.v1"
-        msg.ack = AsyncMock()
+        msg = make_nats_msg(event_type="evt.unknown.event.v1", payload={})
 
         await consumer._process_message(msg)
 
@@ -236,10 +234,7 @@ class TestMessageProcessing:
         self, consumer: WebSocketBroadcastConsumer, reset_manager
     ) -> None:
         """Test processing event that raises an error."""
-        msg = MagicMock()
-        msg.data = b"invalid json"
-        msg.subject = "evt.library.item_added.v1"
-        msg.nak = AsyncMock()
+        msg = make_nats_msg(raw_data=b"invalid json")
 
         await consumer._process_message(msg)
 

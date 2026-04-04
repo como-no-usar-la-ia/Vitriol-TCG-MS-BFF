@@ -31,17 +31,6 @@ def reset_manager():
 
 
 @pytest.fixture
-def mock_user() -> CurrentUser:
-    """Create a mock user."""
-    return CurrentUser(
-        user_id=UUID("00000000-0000-0000-0000-000000000001"),
-        tenant_id=UUID("00000000-0000-0000-0000-000000000001"),
-        email="test@example.com",
-        role="user",
-    )
-
-
-@pytest.fixture
 def mock_websocket() -> WebSocket:
     """Create a mock WebSocket."""
     ws = MagicMock(spec=WebSocket)

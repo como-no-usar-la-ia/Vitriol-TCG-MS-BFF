@@ -13,16 +13,6 @@ from bff_service.api.dependencies import CurrentUser, get_current_user
 
 
 @pytest.fixture
-def mock_user() -> CurrentUser:
-    return CurrentUser(
-        tenant_id=str(uuid.UUID("00000000-0000-0000-0000-000000000001")),
-        user_id=str(uuid.UUID("00000000-0000-0000-0000-000000000002")),
-        email="test@example.com",
-        role="user",
-    )
-
-
-@pytest.fixture
 def client(mock_user: CurrentUser):
     app = create_app()
 

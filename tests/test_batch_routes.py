@@ -2,30 +2,19 @@
 
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from bff_service.api.dependencies import CurrentUser
+from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.batch import router as batch_router
 
 
 # ================================================================================
 # Fixtures
 # ================================================================================
-
-
-@pytest.fixture
-def mock_user() -> CurrentUser:
-    """Create a mock authenticated user."""
-    return CurrentUser(
-        user_id=UUID("00000000-0000-0000-0000-000000000001"),
-        tenant_id=UUID("00000000-0000-0000-0000-000000000001"),
-        email="test@example.com",
-        role="user",
-    )
 
 
 @pytest.fixture

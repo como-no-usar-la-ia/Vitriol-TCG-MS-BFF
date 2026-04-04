@@ -154,6 +154,52 @@ Backend de cache usando Redis.
 ### `MemoryCacheBackend`
 Backend de cache en memoria (testing/dev).
 
+## Cache de Set Codes OCR (In-Memory)
+
+Además del cache Redis de propósito general, el pipeline OCR usa un cache en memoria específico para los set codes conocidos.
+
+**Archivo:** `src/bff_service/api/routes/ocr.py`
+
+### Motivación
+
+`_validate_set_candidates()` necesita la lista completa de set codes para filtrar candidatos OCR. Esta lista rara vez cambia (solo cuando se importa un set nuevo al catálogo). Sin cache, se hace una llamada HTTP a `/search/sets` en cada request OCR.
+
+### Implementación
+
+```python
+_SETS_CACHE_TTL = 300  # 5 minutos
+_sets_cache: set[str] | None = None
+_sets_cache_timestamp: float = 0.0
+
+async def _get_known_set_codes(search_client, tenant_id=None, user_id=None) -> set[str]:
+    global _sets_cache, _sets_cache_timestamp
+    now = time.monotonic()
+    if _sets_cache is not None and (now - _sets_cache_timestamp) < _SETS_CACHE_TTL:
+        return _sets_cache
+    sets_response = await search_client.get_sets(tenant_id=tenant_id, user_id=user_id)
+    known_codes = {s.get("set_id", "").upper() for s in sets_response.get("sets", []) if s.get("set_id")}
+    if known_codes:
+        _sets_cache = known_codes
+        _sets_cache_timestamp = now
+    return known_codes
+```
+
+### Características
+
+| Aspecto | Detalle |
+|---------|---------|
+| Scope | Proceso (no distribuido) |
+| TTL | 300s (5 minutos) |
+| Invalidación | Por expiración de TTL |
+| Thread safety | Suficiente para asyncio (GIL) |
+| Tests | Fixture `_reset_sets_cache` (autouse) limpia globals entre tests |
+
+### Cuándo NO usar este cache
+
+Si la lista de sets cambia frecuentemente o se necesita consistencia entre múltiples instancias del BFF, migrar a Redis usando el `CacheService` existente.
+
+---
+
 ## Consideraciones
 
 ### Seguridad
