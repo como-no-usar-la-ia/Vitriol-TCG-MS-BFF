@@ -14,29 +14,25 @@ from bff_service.api.middleware.cache import (
     RedisCacheBackend,
 )
 
-# Disable testing mode for cache tests
-os.environ["TESTING"] = "false"
-
 
 @pytest.fixture
-def memory_backend() -> MemoryCacheBackend:
+def memory_backend(monkeypatch) -> MemoryCacheBackend:
     """Create in-memory cache backend for testing."""
+    monkeypatch.setenv("TESTING", "false")
     backend = MemoryCacheBackend()
     yield backend
-    # Clean up
     import asyncio
-
     asyncio.run(backend.clear())
 
 
 @pytest.fixture
-def memory_cache() -> CacheService:
+def memory_cache(monkeypatch) -> CacheService:
     """Create cache service with in-memory backend."""
+    monkeypatch.setenv("TESTING", "false")
     backend = MemoryCacheBackend()
     cache = CacheService(backend=backend, default_ttl=60)
     yield cache
     import asyncio
-
     asyncio.run(backend.clear())
 
 

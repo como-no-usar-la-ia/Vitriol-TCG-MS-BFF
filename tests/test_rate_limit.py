@@ -14,12 +14,14 @@ from bff_service.api.middleware.rate_limit import MemoryRateLimiter, RateLimitRe
 
 
 @pytest.fixture
-def test_app() -> Generator:
+def test_app(monkeypatch) -> Generator:
     """Create test app without rate limiting."""
-    import os
-    os.environ["BFF_RATE_LIMIT_ENABLED"] = "false"
+    from bff_service.config import get_settings
+    monkeypatch.setenv("BFF_RATE_LIMIT_ENABLED", "false")
+    get_settings.cache_clear()
     app = create_app()
     yield app
+    get_settings.cache_clear()
 
 
 @pytest.fixture

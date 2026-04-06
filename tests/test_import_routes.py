@@ -175,7 +175,7 @@ class TestImportStatus:
         job_id = str(uuid.uuid4())
         import_service._import_jobs[job_id] = import_service.ImportJob(
             job_id=job_id,
-            user_id="00000000-0000-0000-0000-000000000002",
+            user_id="00000000-0000-0000-0000-000000000001",  # coincide con mock_user
             status="running",
             total=10,
             processed=5,

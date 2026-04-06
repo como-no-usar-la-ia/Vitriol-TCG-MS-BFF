@@ -21,7 +21,6 @@ import pytest_asyncio
 from httpx import AsyncClient
 
 from .conftest import (
-    TEST_TENANT_ID,
     TEST_USER_ID,
 )
 
