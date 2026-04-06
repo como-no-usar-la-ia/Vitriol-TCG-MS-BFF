@@ -185,7 +185,6 @@ def create_app() -> FastAPI:
 
     # Add JWT authentication middleware (WebSocket-compatible)
     # Uses ASGI middleware to properly support both HTTP and WebSocket connections
-    # Auth endpoints son servidos por el Auth Service via nginx (no llegan al BFF)
     app.add_middleware(
         JWTAuthMiddlewareASGI,
         skip_paths=[
@@ -195,12 +194,6 @@ def create_app() -> FastAPI:
             "/redoc",
             "/openapi.json",
             "/api/v1/ws",  # WebSocket - auth handled at endpoint level via query param token
-            "/catalog/health",
-            "/library/health",
-            "/search/health",
-            "/ocr/health",
-            "/ingest/health",
-            "/rules/health",
         ],
     )
 

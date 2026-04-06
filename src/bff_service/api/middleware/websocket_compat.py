@@ -32,7 +32,7 @@ class JWTAuthMiddlewareASGI:
     and adds user context to the request state.
 
     Usage:
-        app = JWTAuthMiddlewareASGI(app, skip_paths=["/health", "/ws"])
+        app = JWTAuthMiddlewareASGI(app, skip_paths=["/health", "/api/v1/ws"])
     """
 
     def __init__(
@@ -55,11 +55,6 @@ class JWTAuthMiddlewareASGI:
                 "/docs",
                 "/redoc",
                 "/openapi.json",
-                "/api/v1/auth/register",
-                "/api/v1/auth/login",
-                "/api/v1/auth/refresh",
-                "/ws",  # Skip WebSocket - auth handled at endpoint level
-                "/ws-test",  # Skip test WebSocket endpoint
             ]
 
         # Normalize paths (ensure they start with /)
@@ -112,8 +107,8 @@ class JWTAuthMiddlewareASGI:
         # Get path from scope
         path = scope.get("path", "")
 
-        # Check if path should be skipped
-        if any(path.startswith(skip_path.rstrip("*")) for skip_path in self.skip_paths):
+        # Check if path should be skipped (exact match)
+        if path in self.skip_paths:
             await self.app(scope, receive, send)
             return
 

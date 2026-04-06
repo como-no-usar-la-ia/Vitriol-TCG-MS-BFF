@@ -194,6 +194,11 @@ class BaseServiceClient:
             "User-Agent": "mtcg-bff/1.0",
         }
 
+        # Shared secret para que downstream valide que el request proviene del BFF
+        settings = get_settings()
+        if settings.internal_api_secret:
+            headers["X-Internal-Token"] = settings.internal_api_secret
+
         if tenant_id:
             headers["X-Tenant-ID"] = str(tenant_id)
 
