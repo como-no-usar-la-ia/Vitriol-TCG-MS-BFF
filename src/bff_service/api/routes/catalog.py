@@ -74,17 +74,19 @@ async def search_cards(
     user: AuthCurrentUser,
     name: str | None = Query(None, description="Card name or partial name"),
     set_code: str | None = Query(None, description="Filter by set code"),
+    game_code: str | None = Query(None, description="Filter by game code (mtg, lairen)"),
     limit: int = Query(10, ge=1, le=100, description="Maximum results"),
 ) -> list[dict]:
     """Search for cards in the catalog.
 
     Uses fuzzy search to find matching cards by name.
-    Can filter by set code and limit results.
+    Can filter by set code, game code, and limit results.
 
     Args:
         user: Authenticated user from JWT
         name: Card name to search for
         set_code: Optional set code filter
+        game_code: Optional game code filter (mtg, lairen)
         limit: Maximum number of results (1-100)
 
     Returns:
@@ -99,6 +101,7 @@ async def search_cards(
         results = await client.search_cards(
             name=name,
             set_code=set_code,
+            game_code=game_code,
             limit=limit,
             tenant_id=user.tenant_id,
             user_id=user.user_id,

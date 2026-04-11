@@ -41,6 +41,7 @@ class CatalogServiceClient(BaseServiceClient):
         self,
         name: str | None = None,
         set_code: str | None = None,
+        game_code: str | None = None,
         limit: int = 10,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
@@ -50,6 +51,7 @@ class CatalogServiceClient(BaseServiceClient):
         Args:
             name: Card name or partial name (fuzzy search)
             set_code: Filter by set code (e.g., "dmu", "neo")
+            game_code: Filter by game (e.g., "mtg", "lairen"). None = all games.
             limit: Maximum results (1-100, default: 10)
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
@@ -61,7 +63,9 @@ class CatalogServiceClient(BaseServiceClient):
             BadRequestError: Invalid request parameters
             ServiceClientError: Other service errors
         """
-        params: dict[str, Any] = {"game_code": "mtg", "limit": min(limit, 100)}
+        params: dict[str, Any] = {"limit": min(limit, 100)}
+        if game_code:
+            params["game_code"] = game_code
 
         if name:
             params["name"] = name

@@ -12,7 +12,10 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel, Field
 from structlog import get_logger
 
+from sqlalchemy import text
+
 from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.db import get_async_session
 from bff_service.services.search_client import SearchServiceClient
 from bff_service.services.vector_client import VectorServiceClient
 from bff_service.services.library_client import LibraryServiceClient
@@ -98,6 +101,7 @@ class HybridSearchRequest(BaseModel):
     min_cmc: float | None = Field(None, ge=0, le=20, description="Minimum CMC")
     max_cmc: float | None = Field(None, ge=0, le=20, description="Maximum CMC")
     format_name: str | None = Field(None, description="Filter by format (standard, modern, etc.)")
+    game_code: str | None = Field(None, description="Game code para query parser (mtg, lairen). Default: mtg")
 
 
 class HybridSearchResult(BaseModel):
@@ -708,8 +712,23 @@ async def search_hybrid(
     """
     from fastapi import HTTPException, status
 
-    # 1. Parse query to extract filters
-    parsed: ParsedQuery = parse_search_query(request_data.query)
+    # 1. Parse query to extract filters (game-aware)
+    parsed: ParsedQuery = parse_search_query(
+        request_data.query,
+        game_code=request_data.game_code or "mtg",
+    )
+
+    # 1b. Resolver game_code → game_id si el cliente envió solo game_code.
+    # Explicit game_id siempre tiene precedencia.
+    effective_game_id: UUID | None = request_data.game_id
+    if effective_game_id is None and request_data.game_code:
+        async with get_async_session() as session:
+            row = (await session.execute(
+                text("SELECT id FROM game WHERE code = :code AND is_active = true"),
+                {"code": request_data.game_code},
+            )).fetchone()
+            if row:
+                effective_game_id = row.id
 
     # 2. Merge extracted filters with explicit filters from request
     # Explicit filters take precedence over parsed filters
@@ -750,6 +769,10 @@ async def search_hybrid(
     if parsed.filters.get("keywords"):
         effective_filters["keywords"] = parsed.filters["keywords"]
 
+    # Subtype/tribu (Lairen) — DRAGON, PIRATA, MAGO, etc.
+    if parsed.filters.get("subtype"):
+        effective_filters["subtype"] = parsed.filters["subtype"]
+
     # Use semantic query for embedding search (cleaner, without filter words)
     semantic_query = parsed.semantic_query if parsed.semantic_query else request_data.query
     # Append keywords to semantic query for better embedding match
@@ -779,7 +802,7 @@ async def search_hybrid(
             query=fulltext_query,
             page=1,
             limit=fetch_limit,
-            game_id=request_data.game_id,
+            game_id=effective_game_id,
             colors=effective_filters.get("colors"),
             color_mode=effective_filters.get("color_mode", "include"),
             card_type=effective_filters.get("card_type"),
@@ -793,7 +816,7 @@ async def search_hybrid(
         semantic_task = vector_client.semantic_search(
             query=semantic_query,
             limit=fetch_limit,
-            game_id=request_data.game_id,
+            game_id=effective_game_id,
             min_similarity=request_data.min_similarity,
             colors=effective_filters.get("colors"),
             color_mode=effective_filters.get("color_mode", "include"),
@@ -801,6 +824,7 @@ async def search_hybrid(
             min_cmc=effective_filters.get("min_cmc"),
             max_cmc=effective_filters.get("max_cmc"),
             legal_in=[effective_filters["format"]] if effective_filters.get("format") else None,
+            subtype=effective_filters.get("subtype"),
         )
 
         try:

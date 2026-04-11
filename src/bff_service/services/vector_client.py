@@ -44,6 +44,7 @@ class VectorServiceClient(BaseServiceClient):
         set_code: str | None = None,
         rarity: str | None = None,
         legal_in: list[str] | None = None,
+        subtype: str | None = None,
     ) -> dict[str, Any]:
         """Semantic search on card catalog using embeddings.
 
@@ -54,11 +55,12 @@ class VectorServiceClient(BaseServiceClient):
             min_similarity: Minimum similarity threshold (0.0-1.0)
             colors: Optional color filter (W,U,B,R,G,C)
             color_mode: Color matching mode (exact, include, any)
-            card_type: Optional card type filter (creature, instant, etc.)
+            card_type: Optional card type filter (creature, instant, criatura, etc.)
             min_cmc: Optional minimum CMC
             max_cmc: Optional maximum CMC
             set_code: Optional set code filter
             rarity: Optional rarity filter
+            subtype: Optional tribe/subtype filter for Lairen (DRAGON, PIRATA, MAGO, etc.)
 
         Returns:
             Dict with 'items' list (canonical_name, similarity, oracle_text, etc.)
@@ -85,6 +87,8 @@ class VectorServiceClient(BaseServiceClient):
             json_data["rarity"] = rarity
         if legal_in:
             json_data["legal_in"] = legal_in
+        if subtype:
+            json_data["subtype"] = subtype
 
         return cast(dict[str, Any], await self.post(
             "/vector/search",
