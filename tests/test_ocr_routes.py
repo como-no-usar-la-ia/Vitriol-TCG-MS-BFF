@@ -1130,3 +1130,29 @@ class TestEnglishFuzzyFallback:
         assert response.status_code == 200
         data = response.json()
         assert data["text"] == "Force of Will"
+
+
+class TestFuzzyMatchingAccentNormalization:
+    """Tests unitarios para normalización de acentos en fuzzy matching."""
+
+    def test_strip_accents_removes_combining_marks(self) -> None:
+        """_strip_accents elimina diacríticos y preserva la letra base."""
+        from bff_service.api.routes.ocr import _strip_accents
+
+        assert _strip_accents("Canción") == "Cancion"
+        assert _strip_accents("Mecaraña") == "Mecarana"
+        assert _strip_accents("Dragón Ardiente") == "Dragon Ardiente"
+        assert _strip_accents("Lightning Bolt") == "Lightning Bolt"
+
+    def test_best_fuzzy_match_score_is_perfect_after_normalization(self) -> None:
+        """Cuando OCR pierde acentos, el score fuzzy debe ser 100% tras normalización.
+
+        Sin normalización: 'cancion del bosque' vs 'Canción del Bosque' → ~95%.
+        Con normalización: ambos se reducen a 'cancion del bosque' → 100%.
+        """
+        from bff_service.api.routes.ocr import _best_fuzzy_match
+
+        items = [{"name": "Forest Song", "printed_name_es": "Canción del Bosque"}]
+        _, score = _best_fuzzy_match("cancion del bosque", items, "printed_name_es")
+
+        assert score == 100

@@ -8,6 +8,7 @@ Valida collector_number cruzando con el nombre de carta detectado.
 import asyncio
 import logging
 import time
+import unicodedata
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body
@@ -300,6 +301,18 @@ async def _semantic_fallback(
     return set_info
 
 
+def _strip_accents(text: str) -> str:
+    """Elimina diacríticos (acentos) de un texto normalizando a NFD y descartando Mn.
+
+    Convierte 'Canción' → 'Cancion', 'Dragón' → 'Dragon', 'Mecaraña' → 'Mecarana'.
+    Permite comparar texto con y sin acentos de forma consistente.
+    """
+    return "".join(
+        c for c in unicodedata.normalize("NFD", text)
+        if unicodedata.category(c) != "Mn"
+    )
+
+
 def _best_fuzzy_match(
     query: str,
     items: list[dict],
@@ -308,16 +321,18 @@ def _best_fuzzy_match(
 ) -> tuple[str | None, int]:
     """Buscar el mejor fuzzy match en una lista de items.
 
-    Retorna (nombre_canónico, score) o (None, 0) si ninguno supera threshold.
+    Normaliza acentos antes de comparar para que 'cancion' haga match perfecto
+    con 'Canción'. Retorna (nombre_canónico, score) o (None, 0) si ninguno
+    supera threshold.
     """
     best_score = 0
     best_canonical = None
-    query_lower = query.lower()
+    query_normalized = _strip_accents(query.lower())
     for item in items:
         printed = item.get(name_key, "")
         if not printed:
             continue
-        score = fuzz.token_sort_ratio(query_lower, printed.lower())
+        score = fuzz.token_sort_ratio(query_normalized, _strip_accents(printed.lower()))
         if score > best_score:
             best_score = score
             best_canonical = item.get("name")
@@ -450,12 +465,13 @@ async def _resolve_canonical_name_any(
         best_score = 0
         best_canonical = None
         best_lang = None
+        card_name_normalized = _strip_accents(card_name.lower())
         for item in items:
             english_name = item.get("name", "")
 
             # Inglés primero: si el OCR leyó el nombre en inglés, debe ganar
             if english_name:
-                score = fuzz.token_sort_ratio(card_name.lower(), english_name.lower())
+                score = fuzz.token_sort_ratio(card_name_normalized, _strip_accents(english_name.lower()))
                 if score > best_score:
                     best_score = score
                     best_canonical = english_name
@@ -469,7 +485,7 @@ async def _resolve_canonical_name_any(
                 # ej. guild names de Ravnica tienen printed_name_pt = "Simic Cluestone"
                 if printed.lower() == english_name.lower():
                     continue
-                score = fuzz.token_sort_ratio(card_name.lower(), printed.lower())
+                score = fuzz.token_sort_ratio(card_name_normalized, _strip_accents(printed.lower()))
                 if score > best_score:
                     best_score = score
                     best_canonical = english_name
