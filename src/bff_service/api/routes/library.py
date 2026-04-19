@@ -42,6 +42,8 @@ class LibraryItemResponse(BaseModel):
     id: str
     catalog_card_id: str
     card_name: str
+    set_name: str | None = None
+    artist: str | None = None
     image_uri: str | None = None
     quantity: int
     condition: str | None = None
@@ -136,6 +138,8 @@ class LibraryStatsResponse(BaseModel):
     total_items: int
     total_cards: int
     foil_items: int
+    color_breakdown: dict[str, int] = {}
+    type_breakdown: dict[str, int] = {}
 
 
 # ================================================================================
@@ -889,6 +893,44 @@ async def get_library_stats(
 
     try:
         return await client.get_stats(
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+        )
+    finally:
+        await client.close()
+
+
+@router.get(
+    "/library/audit",
+    tags=["Library"],
+    summary="Get library audit log",
+)
+async def get_library_audit(
+    user: AuthCurrentUser,
+    limit: int = Query(20, ge=1, le=100, description="Max entries to return"),
+    action: str | None = Query(None, description="Filter by action: added, updated, removed"),
+) -> dict:
+    """Get audit log for the user's library.
+
+    Returns the most recent changes to the collection.
+
+    Args:
+        user: Authenticated user from JWT
+        limit: Max entries to return
+        action: Optional action filter
+
+    Returns:
+        Paginated audit log entries
+
+    Raises:
+        500: Library service error
+    """
+    client = LibraryServiceClient()
+
+    try:
+        return await client.get_audit_log(
+            limit=limit,
+            action=action,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
