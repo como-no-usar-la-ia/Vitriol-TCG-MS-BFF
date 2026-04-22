@@ -62,6 +62,8 @@ def _sample_item(overrides: dict | None = None) -> dict:
         "id": "item-1",
         "catalog_card_id": "scryfall-abc123",
         "card_name": "Lightning Bolt",
+        "set_name": "Masters 25",
+        "artist": "Christopher Moeller",
         "image_uri": "https://cards.scryfall.io/large/front/abc.jpg",
         "quantity": 4,
         "condition": "near_mint",
@@ -146,8 +148,10 @@ class TestGetLibraryItem:
             response = client.get("/api/v1/library/items/item-1")
 
             data = response.json()
-            required_fields = {"id", "card_name", "quantity", "condition", "language", "is_foil"}
+            required_fields = {"id", "card_name", "quantity", "condition", "language", "is_foil", "set_name", "artist"}
             assert required_fields.issubset(set(data.keys()))
+            assert data["set_name"] == "Masters 25"
+            assert data["artist"] == "Christopher Moeller"
 
 
 # ================================================================================
@@ -590,3 +594,98 @@ class TestImportStatus:
             response = client.get("/api/v1/library/import/nonexistent/status")
 
             assert response.status_code == 404
+
+
+# ================================================================================
+# GET /library/audit
+# ================================================================================
+
+
+def _sample_audit_entry(overrides: dict | None = None) -> dict:
+    """Entrada de audit de ejemplo."""
+    entry = {
+        "id": str(uuid.uuid4()),
+        "library_item_id": str(uuid.uuid4()),
+        "action": "added",
+        "delta": {"quantity": 2, "card_name": "Lightning Bolt"},
+        "actor": "api",
+        "reason": None,
+        "correlation_id": "corr-123",
+        "occurred_at": NOW,
+    }
+    if overrides:
+        entry.update(overrides)
+    return entry
+
+
+class TestGetAuditLog:
+    """Tests para GET /library/audit."""
+
+    def test_get_audit_log_success(self, client: TestClient) -> None:
+        """Retorna audit log con entradas."""
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_audit_log",
+            new=AsyncMock(return_value={
+                "entries": [_sample_audit_entry()],
+                "total": 1,
+                "limit": 20,
+            }),
+        ):
+            response = client.get("/api/v1/library/audit")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert "entries" in data
+            assert len(data["entries"]) == 1
+            assert data["entries"][0]["action"] == "added"
+            assert data["total"] == 1
+
+    def test_get_audit_log_with_action_filter(self, client: TestClient) -> None:
+        """Filtra audit log por acción."""
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_audit_log",
+            new=AsyncMock(return_value={
+                "entries": [_sample_audit_entry({"action": "updated"})],
+                "total": 1,
+                "limit": 20,
+            }),
+        ):
+            response = client.get("/api/v1/library/audit?action=updated")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["entries"][0]["action"] == "updated"
+
+    def test_get_audit_log_empty(self, client: TestClient) -> None:
+        """Biblioteca vacía retorna audit log vacío."""
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_audit_log",
+            new=AsyncMock(return_value={
+                "entries": [],
+                "total": 0,
+                "limit": 20,
+            }),
+        ):
+            response = client.get("/api/v1/library/audit")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["entries"] == []
+            assert data["total"] == 0
+
+    def test_get_audit_log_entry_structure(self, client: TestClient) -> None:
+        """Verifica estructura completa de una entrada de audit."""
+        with patch(
+            "bff_service.services.library_client.LibraryServiceClient.get_audit_log",
+            new=AsyncMock(return_value={
+                "entries": [_sample_audit_entry()],
+                "total": 1,
+                "limit": 20,
+            }),
+        ):
+            response = client.get("/api/v1/library/audit")
+
+            data = response.json()
+            entry = data["entries"][0]
+            required_fields = {"id", "library_item_id", "action", "delta", "occurred_at"}
+            assert required_fields.issubset(set(entry.keys()))

@@ -601,6 +601,38 @@ class LibraryServiceClient(BaseServiceClient):
             user_id=user_id,
         )
 
+    async def get_audit_log(
+        self,
+        limit: int = 20,
+        action: str | None = None,
+        tenant_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+    ) -> dict[str, Any]:
+        """Get audit log for the user's library.
+
+        Args:
+            limit: Max entries to return (default 20, max 100)
+            action: Optional filter by action (added, updated, removed)
+            tenant_id: Tenant ID for multi-tenancy
+            user_id: User ID for context
+
+        Returns:
+            Paginated audit log entries
+
+        Raises:
+            ServiceClientError: Service errors
+        """
+        params: dict[str, Any] = {"limit": min(limit, 100)}
+        if action:
+            params["action"] = action
+
+        return await self.get(  # type: ignore[no-any-return]
+            "/library/audit",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            params=params,
+        )
+
     async def health_check(self) -> dict[str, Any]:
         """Check Library Service health.
 
