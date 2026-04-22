@@ -133,7 +133,10 @@ class QueryParser:
     def _clean_semantic_query(self, query: str) -> str:
         """Limpia la query semántica removiendo stop words y normalizando."""
         words = query.split()
-        cleaned = [w for w in words if w not in STOP_WORDS]
+        # Eliminar puntuación al inicio/fin de cada token antes de comparar con stop words
+        # Evita que "garruano," quede con coma residual cuando "el" y "de" se remueven
+        stripped = [w.strip(".,!?;:") for w in words]
+        cleaned = [w for w in stripped if w and w not in STOP_WORDS]
         result = " ".join(cleaned).strip()
         # Remover caracteres sueltos (letras aisladas de extracciones)
         result = re.sub(r"\s+[a-z]\s+", " ", result)

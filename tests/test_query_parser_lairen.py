@@ -243,6 +243,13 @@ class TestQueryParserLairen:
         assert result.filters.get("max_cmc") == 2
         assert "dragones" not in result.semantic_query
 
+    def test_card_name_with_comma_has_no_comma_in_semantic_query(self, parser: QueryParser) -> None:
+        """Nombres con coma no deben dejar comas residuales en semantic_query."""
+        # "EL GARRUANO, LEYENDA DE HAMRRA" → stop words removidas → sin coma residual
+        result = parser.parse("EL GARRUANO, LEYENDA DE HAMRRA", game_code="lairen")
+        assert "," not in result.semantic_query
+        assert "garruano" in result.semantic_query
+
     def test_has_filters(self, parser: QueryParser) -> None:
         result = parser.parse("criaturas pirata", game_code="lairen")
         assert result.has_filters is True
