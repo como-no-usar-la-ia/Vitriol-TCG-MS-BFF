@@ -54,6 +54,7 @@ class SearchServiceClient(BaseServiceClient):
         max_price: float | None = None,
         card_type: str | None = None,
         is_foil: bool = False,
+        legal_in: list[str] | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -112,6 +113,8 @@ class SearchServiceClient(BaseServiceClient):
             json_data["card_type"] = card_type
         if is_foil:
             json_data["is_foil"] = is_foil
+        if legal_in:
+            json_data["legal_in"] = legal_in
 
         logger.info(
             "Searching catalog",

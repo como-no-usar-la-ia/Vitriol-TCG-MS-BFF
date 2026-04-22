@@ -118,6 +118,7 @@ class HybridSearchResult(BaseModel):
     oracle_text: str | None = None
     colors: list[str] | None = None
     cmc: float | None = None
+    legalities: dict[str, str] | None = None
     hybrid_score: float = Field(..., description="Combined score (0-1)")
     fulltext_score: float | None = Field(None, description="Normalized full-text score (0-1)")
     semantic_score: float | None = Field(None, description="Semantic similarity (0-1)")
@@ -808,6 +809,7 @@ async def search_hybrid(
             card_type=effective_filters.get("card_type"),
             min_cmc=effective_filters.get("min_cmc"),
             max_cmc=effective_filters.get("max_cmc"),
+            legal_in=[effective_filters["format"]] if effective_filters.get("format") else None,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
@@ -899,6 +901,7 @@ async def search_hybrid(
                 oracle_text=item.get("oracle_text"),
                 colors=item.get("colors"),
                 cmc=item.get("cmc"),
+                legalities=item.get("legalities") or item.get("attributes", {}).get("legalities"),
                 hybrid_score=round(hybrid_score, 4),
                 fulltext_score=round(ft_score, 4) if ft_score > 0 else None,
                 semantic_score=round(sem_score, 4) if sem_score > 0 else None,
