@@ -15,9 +15,9 @@ from pydantic import BaseModel, Field
 from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
-from bff_service.api.websocket.manager import get_connection_manager, WSClient
+from bff_service.api.websocket.manager import WSClient, get_connection_manager
 from bff_service.config import get_settings
-from bff_service.security.jwt import JWTService
+from bff_service.security.jwt import get_jwt_service
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -109,7 +109,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             return
 
         # Validar token
-        jwt_service = JWTService()
+        jwt_service = get_jwt_service()
         try:
             payload = jwt_service.decode_token(auth_msg["token"])
             user = CurrentUser(

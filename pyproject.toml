@@ -36,6 +36,7 @@ dependencies = [
 
     # Shared packages
     "mtcg-common>=0.1.0",
+    "mtcg-common-security>=0.1.0",
     "mtcg-nats-common>=0.3.0",
     "mtcg-common-tests>=0.1.0",
 

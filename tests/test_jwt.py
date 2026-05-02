@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import jwt as pyjwt
 import pytest
+from mtcg_common_security import InvalidTokenError
 
 from bff_service.security.jwt import (
     JWTService,
@@ -20,13 +21,28 @@ _TEST_SECRET = "__REDACTADO_TEST_SECRET__"
 _ALT_SECRET = "__REDACTADO_ALT_SECRET__"
 
 
+def _make_svc(
+    secret: str = _TEST_SECRET,
+    algorithm: str = "HS256",
+    access_minutes: int = 60,
+    refresh_days: int = 30,
+) -> JWTService:
+    """Crea un JWTService con valores de test (sin tocar settings)."""
+    return JWTService(
+        secret_key=secret,
+        algorithm=algorithm,
+        access_token_expire_minutes=access_minutes,
+        refresh_token_expire_days=refresh_days,
+    )
+
+
 def _make_mock_settings(
     secret: str = _TEST_SECRET,
     algorithm: str = "HS256",
     access_minutes: int = 60,
     refresh_days: int = 30,
 ) -> MagicMock:
-    """Crea un mock de Settings con valores por defecto configurables."""
+    """Mock de Settings — solo lo usa TestGetJwtService para probar el shim."""
     settings = MagicMock()
     settings.jwt_secret_key = secret
     settings.jwt_algorithm = algorithm
@@ -142,10 +158,9 @@ class TestTokenPair:
 class TestJWTServiceCreateAccessToken:
     """Tests para create_access_token."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_crea_token_valido_decodificable(self, _mock: MagicMock) -> None:
+    def test_crea_token_valido_decodificable(self) -> None:
         """El token creado debe ser decodificable con el mismo secreto."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         tid = uuid4()
         token = svc.create_access_token(uid, tid, "user@test.com", "user")
@@ -160,19 +175,17 @@ class TestJWTServiceCreateAccessToken:
         assert "iat" in decoded
         assert "jti" in decoded
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_tipo_acceso_por_defecto(self, _mock: MagicMock) -> None:
+    def test_tipo_acceso_por_defecto(self) -> None:
         """El claim type debe ser 'access'."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
         decoded = pyjwt.decode(token, _TEST_SECRET, algorithms=["HS256"])
         assert decoded["type"] == "access"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_expiracion_por_defecto_60_min(self, _mock: MagicMock) -> None:
+    def test_expiracion_por_defecto_60_min(self) -> None:
         """Sin expires_delta, la expiracion debe ser access_minutes (60 min)."""
-        svc = JWTService()
+        svc = _make_svc()
         before = datetime.now(UTC).replace(microsecond=0)
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
         after = datetime.now(UTC)
@@ -184,10 +197,9 @@ class TestJWTServiceCreateAccessToken:
         expected_max = after + timedelta(minutes=60)
         assert expected_min <= exp_dt <= expected_max
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_expiracion_personalizada(self, _mock: MagicMock) -> None:
+    def test_expiracion_personalizada(self) -> None:
         """Con expires_delta, la expiracion debe respetar el delta."""
-        svc = JWTService()
+        svc = _make_svc()
         delta = timedelta(minutes=5)
         before = datetime.now(UTC).replace(microsecond=0)
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid", expires_delta=delta)
@@ -198,10 +210,9 @@ class TestJWTServiceCreateAccessToken:
         expected_max = datetime.now(UTC) + delta
         assert expected_min <= exp_dt <= expected_max
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_jti_es_unico_por_token(self, _mock: MagicMock) -> None:
+    def test_jti_es_unico_por_token(self) -> None:
         """Cada token generado debe tener un jti diferente."""
-        svc = JWTService()
+        svc = _make_svc()
         tokens = [
             svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
             for _ in range(50)
@@ -212,10 +223,9 @@ class TestJWTServiceCreateAccessToken:
         ]
         assert len(set(jtis)) == 50, "Todos los jti deben ser unicos"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_iat_es_timestamp_actual(self, _mock: MagicMock) -> None:
+    def test_iat_es_timestamp_actual(self) -> None:
         """El claim iat debe estar cerca del momento de creacion."""
-        svc = JWTService()
+        svc = _make_svc()
         before = int(datetime.now(UTC).timestamp())
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
         after = int(datetime.now(UTC).timestamp())
@@ -223,10 +233,9 @@ class TestJWTServiceCreateAccessToken:
         decoded = pyjwt.decode(token, _TEST_SECRET, algorithms=["HS256"])
         assert before <= decoded["iat"] <= after
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_role_admin(self, _mock: MagicMock) -> None:
+    def test_role_admin(self) -> None:
         """El claim role debe reflejar el rol pasado por parametro."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid", role="admin")
 
         decoded = pyjwt.decode(token, _TEST_SECRET, algorithms=["HS256"])
@@ -241,10 +250,9 @@ class TestJWTServiceCreateAccessToken:
 class TestJWTServiceCreateRefreshToken:
     """Tests para create_refresh_token."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_crea_refresh_token_decodificable(self, _mock: MagicMock) -> None:
+    def test_crea_refresh_token_decodificable(self) -> None:
         """El refresh token debe ser decodificable con type='refresh'."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         tid = uuid4()
         token = svc.create_refresh_token(uid, tid, "user@test.com")
@@ -254,10 +262,9 @@ class TestJWTServiceCreateRefreshToken:
         assert decoded["tenant_id"] == str(tid)
         assert decoded["type"] == "refresh"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_expiracion_por_defecto_30_dias(self, _mock: MagicMock) -> None:
+    def test_expiracion_por_defecto_30_dias(self) -> None:
         """Sin expires_delta, la expiracion debe ser refresh_days (30 dias)."""
-        svc = JWTService()
+        svc = _make_svc()
         before = datetime.now(UTC).replace(microsecond=0)
         token = svc.create_refresh_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
@@ -267,10 +274,9 @@ class TestJWTServiceCreateRefreshToken:
         expected_max = datetime.now(UTC) + timedelta(days=30)
         assert expected_min <= exp_dt <= expected_max
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_expiracion_personalizada(self, _mock: MagicMock) -> None:
+    def test_expiracion_personalizada(self) -> None:
         """Con expires_delta, la expiracion del refresh debe respetarlo."""
-        svc = JWTService()
+        svc = _make_svc()
         delta = timedelta(days=7)
         before = datetime.now(UTC).replace(microsecond=0)
         token = svc.create_refresh_token(uuid4(), uuid4(), "correo-redactado@example.invalid", expires_delta=delta)
@@ -281,10 +287,9 @@ class TestJWTServiceCreateRefreshToken:
         expected_max = datetime.now(UTC) + delta
         assert expected_min <= exp_dt <= expected_max
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_refresh_y_access_son_diferentes(self, _mock: MagicMock) -> None:
+    def test_refresh_y_access_son_diferentes(self) -> None:
         """Access y refresh token para el mismo usuario deben ser cadenas distintas."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         tid = uuid4()
         access = svc.create_access_token(uid, tid, "correo-redactado@example.invalid")
@@ -300,10 +305,9 @@ class TestJWTServiceCreateRefreshToken:
 class TestJWTServiceCreateTokenPair:
     """Tests para create_token_pair."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_retorna_token_pair(self, _mock: MagicMock) -> None:
+    def test_retorna_token_pair(self) -> None:
         """Debe retornar una instancia de TokenPair con ambos tokens."""
-        svc = JWTService()
+        svc = _make_svc()
         pair = svc.create_token_pair(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
         assert isinstance(pair, TokenPair)
@@ -312,10 +316,9 @@ class TestJWTServiceCreateTokenPair:
         assert pair.token_type == "bearer"
         assert pair.expires_in == 60 * 60  # 60 minutos * 60 segundos
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_access_y_refresh_tienen_tipos_correctos(self, _mock: MagicMock) -> None:
+    def test_access_y_refresh_tienen_tipos_correctos(self) -> None:
         """El access token debe ser tipo 'access' y el refresh tipo 'refresh'."""
-        svc = JWTService()
+        svc = _make_svc()
         pair = svc.create_token_pair(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
         access_decoded = pyjwt.decode(pair.access_token, _TEST_SECRET, algorithms=["HS256"])
@@ -323,12 +326,11 @@ class TestJWTServiceCreateTokenPair:
         assert access_decoded["type"] == "access"
         assert refresh_decoded["type"] == "refresh"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_ambos_tokens_comparten_datos_usuario(self, _mock: MagicMock) -> None:
+    def test_ambos_tokens_comparten_datos_usuario(self) -> None:
         """Ambos tokens deben tener los mismos claims de usuario."""
         uid = uuid4()
         tid = uuid4()
-        svc = JWTService()
+        svc = _make_svc()
         pair = svc.create_token_pair(uid, tid, "user@test.com", "admin")
 
         access = pyjwt.decode(pair.access_token, _TEST_SECRET, algorithms=["HS256"])
@@ -340,10 +342,9 @@ class TestJWTServiceCreateTokenPair:
             assert decoded["email"] == "user@test.com"
             assert decoded["role"] == "admin"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings(access_minutes=15))
-    def test_expires_in_refleja_configuracion(self, _mock: MagicMock) -> None:
+    def test_expires_in_refleja_configuracion(self) -> None:
         """expires_in debe ser access_minutes * 60."""
-        svc = JWTService()
+        svc = _make_svc(access_minutes=15)
         pair = svc.create_token_pair(uuid4(), uuid4(), "correo-redactado@example.invalid")
         assert pair.expires_in == 15 * 60
 
@@ -356,10 +357,9 @@ class TestJWTServiceCreateTokenPair:
 class TestJWTServiceDecodeToken:
     """Tests para decode_token."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_decodifica_token_valido(self, _mock: MagicMock) -> None:
+    def test_decodifica_token_valido(self) -> None:
         """Decodifica un token valido y retorna TokenPayload."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         tid = uuid4()
         token = svc.create_access_token(uid, tid, "correo-redactado@example.invalid", "user")
@@ -374,67 +374,58 @@ class TestJWTServiceDecodeToken:
         assert payload.type == "access"
         assert payload.jti
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_token_expirado_lanza_error(self, _mock: MagicMock) -> None:
+    def test_token_expirado_lanza_error(self) -> None:
         """Un token expirado debe lanzar InvalidTokenError."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(
             uuid4(), uuid4(), "correo-redactado@example.invalid",
             expires_delta=timedelta(seconds=-1),
         )
-        with pytest.raises(pyjwt.InvalidTokenError):
+        with pytest.raises(InvalidTokenError):
             svc.decode_token(token)
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_token_con_secreto_equivocado_lanza_error(self, _mock: MagicMock) -> None:
+    def test_token_con_secreto_equivocado_lanza_error(self) -> None:
         """Un token firmado con otro secreto debe lanzar InvalidTokenError."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
-        # Crear un servicio con secreto distinto
-        alt_settings = _make_mock_settings(secret=_ALT_SECRET)
-        with patch("bff_service.security.jwt.get_settings", return_value=alt_settings):
-            svc_alt = JWTService()
-            with pytest.raises(pyjwt.InvalidTokenError):
-                svc_alt.decode_token(token)
+        svc_alt = _make_svc(secret=_ALT_SECRET)
+        with pytest.raises(InvalidTokenError):
+            svc_alt.decode_token(token)
 
     def test_token_malformado_lanza_error(self) -> None:
         """Un string que no es JWT debe lanzar InvalidTokenError."""
-        with patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings()):
-            svc = JWTService()
-            with pytest.raises(pyjwt.InvalidTokenError):
-                svc.decode_token("esto-no-es-un-jwt")
+        svc = _make_svc()
+        with pytest.raises(InvalidTokenError):
+            svc.decode_token("esto-no-es-un-jwt")
 
     def test_string_vacio_lanza_error(self) -> None:
         """Un string vacio debe lanzar InvalidTokenError."""
-        with patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings()):
-            svc = JWTService()
-            with pytest.raises(pyjwt.InvalidTokenError):
-                svc.decode_token("")
+        svc = _make_svc()
+        with pytest.raises(InvalidTokenError):
+            svc.decode_token("")
 
     def test_token_tamperado_lanza_error(self) -> None:
         """Modificar un byte del token debe invalidarlo."""
-        with patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings()):
-            svc = JWTService()
-            token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
+        svc = _make_svc()
+        token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
-            # Alterar un caracter en el medio del token
-            tampered = token[:-5] + chr(ord(token[-5]) ^ 0x01) + token[-4:]
-            with pytest.raises(pyjwt.InvalidTokenError):
-                svc.decode_token(tampered)
+        # Alterar un caracter en el medio del token
+        tampered = token[:-5] + chr(ord(token[-5]) ^ 0x01) + token[-4:]
+        with pytest.raises(InvalidTokenError):
+            svc.decode_token(tampered)
 
     def test_payload_sin_claims___REDACTADO_AUTH__s_lanza_error(self) -> None:
         """Un token JWT que no tiene los claims __REDACTADO_AUTH__s por TokenPayload debe fallar."""
-        with patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings()):
-            svc = JWTService()
-            # Codificar un payload incompleto (falta sub, tenant_id, etc.)
-            incomplete_token = pyjwt.encode(
-                {"exp": int(datetime.now(UTC).timestamp()) + 300},
-                _TEST_SECRET,
-                algorithm="HS256",
-            )
-            with pytest.raises(pyjwt.InvalidTokenError, match="Invalid token payload"):
-                svc.decode_token(incomplete_token)
+        svc = _make_svc()
+        # Codificar un payload incompleto (falta sub, tenant_id, etc.)
+        incomplete_token = pyjwt.encode(
+            {"exp": int(datetime.now(UTC).timestamp()) + 300},
+            _TEST_SECRET,
+            algorithm="HS256",
+        )
+        with pytest.raises(InvalidTokenError, match="Payload inválido"):
+            svc.decode_token(incomplete_token)
 
 
 # ---------------------------------------------------------------------------
@@ -445,10 +436,9 @@ class TestJWTServiceDecodeToken:
 class TestJWTServiceValidateAccessToken:
     """Tests para validate_access_token."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_valida_access_token_correcto(self, _mock: MagicMock) -> None:
+    def test_valida_access_token_correcto(self) -> None:
         """Un access token valido debe pasar la validacion."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         token = svc.create_access_token(uid, uuid4(), "correo-redactado@example.invalid")
 
@@ -456,24 +446,22 @@ class TestJWTServiceValidateAccessToken:
         assert payload.type == "access"
         assert payload.sub == str(uid)
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_rechaza_refresh_token(self, _mock: MagicMock) -> None:
+    def test_rechaza_refresh_token(self) -> None:
         """Un refresh token no debe pasar la validacion de access."""
-        svc = JWTService()
+        svc = _make_svc()
         refresh = svc.create_refresh_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
-        with pytest.raises(pyjwt.InvalidTokenError, match="not an access token"):
+        with pytest.raises(InvalidTokenError, match="no es de tipo access"):
             svc.validate_access_token(refresh)
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_rechaza_token_expirado(self, _mock: MagicMock) -> None:
+    def test_rechaza_token_expirado(self) -> None:
         """Un access token expirado debe ser rechazado."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(
             uuid4(), uuid4(), "correo-redactado@example.invalid",
             expires_delta=timedelta(seconds=-1),
         )
-        with pytest.raises(pyjwt.InvalidTokenError):
+        with pytest.raises(InvalidTokenError):
             svc.validate_access_token(token)
 
 
@@ -485,10 +473,9 @@ class TestJWTServiceValidateAccessToken:
 class TestJWTServiceValidateRefreshToken:
     """Tests para validate_refresh_token."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_valida_refresh_token_correcto(self, _mock: MagicMock) -> None:
+    def test_valida_refresh_token_correcto(self) -> None:
         """Un refresh token valido debe pasar la validacion."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         token = svc.create_refresh_token(uid, uuid4(), "correo-redactado@example.invalid")
 
@@ -496,24 +483,22 @@ class TestJWTServiceValidateRefreshToken:
         assert payload.type == "refresh"
         assert payload.sub == str(uid)
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_rechaza_access_token(self, _mock: MagicMock) -> None:
+    def test_rechaza_access_token(self) -> None:
         """Un access token no debe pasar la validacion de refresh."""
-        svc = JWTService()
+        svc = _make_svc()
         access = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
-        with pytest.raises(pyjwt.InvalidTokenError, match="not a refresh token"):
+        with pytest.raises(InvalidTokenError, match="no es de tipo refresh"):
             svc.validate_refresh_token(access)
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_rechaza_token_expirado(self, _mock: MagicMock) -> None:
+    def test_rechaza_token_expirado(self) -> None:
         """Un refresh token expirado debe ser rechazado."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_refresh_token(
             uuid4(), uuid4(), "correo-redactado@example.invalid",
             expires_delta=timedelta(seconds=-1),
         )
-        with pytest.raises(pyjwt.InvalidTokenError):
+        with pytest.raises(InvalidTokenError):
             svc.validate_refresh_token(token)
 
 
@@ -603,28 +588,25 @@ class TestGetJwtService:
 class TestJWTServiceEdgeCases:
     """Tests de edge cases para JWTService."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_email_muy_largo(self, _mock: MagicMock) -> None:
+    def test_email_muy_largo(self) -> None:
         """Un email muy largo debe ser aceptado sin error."""
-        svc = JWTService()
+        svc = _make_svc()
         long_email = "a" * 500 + "@example.com"
         token = svc.create_access_token(uuid4(), uuid4(), long_email)
         decoded = svc.decode_token(token)
         assert decoded.email == long_email
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_role_personalizado(self, _mock: MagicMock) -> None:
+    def test_role_personalizado(self) -> None:
         """Cualquier string como role debe ser aceptado."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid", role="super-admin-moderador")
         decoded = svc.decode_token(token)
         assert decoded.role == "super-admin-moderador"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_expiracion_en_el_borde(self, _mock: MagicMock) -> None:
+    def test_expiracion_en_el_borde(self) -> None:
         """Un token que expira exactamente ahora puede ser valido o invalido
         segun el margen de reloj de PyJWT. Este test verifica que no crashea."""
-        svc = JWTService()
+        svc = _make_svc()
         # Expiracion en +1 segundo: debe pasar
         token = svc.create_access_token(
             uuid4(), uuid4(), "correo-redactado@example.invalid",
@@ -633,20 +615,18 @@ class TestJWTServiceEdgeCases:
         payload = svc.decode_token(token)
         assert payload.sub  # No crashea y tiene datos
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_jti_largo_y_unico(self, _mock: MagicMock) -> None:
+    def test_jti_largo_y_unico(self) -> None:
         """El jti generado debe ser un hex de 32 caracteres (16 bytes)."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
         decoded = pyjwt.decode(token, _TEST_SECRET, algorithms=["HS256"])
         jti = decoded["jti"]
         assert len(jti) == 32
         assert all(c in "0123456789abcdef" for c in jti)
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_multiples_tokens_mismo_usuario_jtis_diferentes(self, _mock: MagicMock) -> None:
+    def test_multiples_tokens_mismo_usuario_jtis_diferentes(self) -> None:
         """Tokens consecutivos para el mismo usuario deben tener jti diferente."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         tid = uuid4()
         tokens = [svc.create_access_token(uid, tid, "correo-redactado@example.invalid") for _ in range(10)]
@@ -656,10 +636,9 @@ class TestJWTServiceEdgeCases:
         ]
         assert len(set(jtis)) == 10
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_uuid_formato_en_claims(self, _mock: MagicMock) -> None:
+    def test_uuid_formato_en_claims(self) -> None:
         """Los claims sub y tenant_id deben ser strings de UUID validos."""
-        svc = JWTService()
+        svc = _make_svc()
         uid = uuid4()
         tid = uuid4()
         token = svc.create_access_token(uid, tid, "correo-redactado@example.invalid")
@@ -669,34 +648,30 @@ class TestJWTServiceEdgeCases:
         assert UUID(decoded["sub"]) == uid
         assert UUID(decoded["tenant_id"]) == tid
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_unicode_en_email(self, _mock: MagicMock) -> None:
+    def test_unicode_en_email(self) -> None:
         """Emails con caracteres unicode deben ser manejados correctamente."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_access_token(uuid4(), uuid4(), "usuario@municode.de")
         decoded = svc.decode_token(token)
         assert decoded.email == "usuario@municode.de"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings(algorithm="HS384"))
-    def test_algoritmo_hs384(self, _mock: MagicMock) -> None:
+    def test_algoritmo_hs384(self) -> None:
         """Debe funcionar con algoritmo HS384."""
-        svc = JWTService()
+        svc = _make_svc(algorithm="HS384")
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
         decoded = pyjwt.decode(token, _TEST_SECRET, algorithms=["HS384"])
         assert decoded["type"] == "access"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings(algorithm="HS512"))
-    def test_algoritmo_hs512(self, _mock: MagicMock) -> None:
+    def test_algoritmo_hs512(self) -> None:
         """Debe funcionar con algoritmo HS512."""
-        svc = JWTService()
+        svc = _make_svc(algorithm="HS512")
         token = svc.create_access_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
         decoded = pyjwt.decode(token, _TEST_SECRET, algorithms=["HS512"])
         assert decoded["type"] == "access"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_token_con_claims_adicionales_ignorados(self, _mock: MagicMock) -> None:
+    def test_token_con_claims_adicionales_ignorados(self) -> None:
         """Si se decodifica un token con claims extra, decode_token ignora los extras."""
-        svc = JWTService()
+        svc = _make_svc()
         # Crear un token con claims adicionales directamente
         extra_payload = {
             "sub": str(uuid4()),
@@ -725,14 +700,13 @@ class TestJWTServiceEdgeCases:
 class TestJWTServiceFullFlow:
     """Tests de flujo completo: creacion, validacion y extraccion de datos."""
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_flujo_access_token_completo(self, _mock: MagicMock) -> None:
+    def test_flujo_access_token_completo(self) -> None:
         """Flujo completo: crear access token -> validar -> extraer datos."""
         uid = uuid4()
         tid = uuid4()
         email = "flow@test.com"
         role = "admin"
-        svc = JWTService()
+        svc = _make_svc()
 
         token = svc.create_access_token(uid, tid, email, role)
         payload = svc.validate_access_token(token)
@@ -743,13 +717,12 @@ class TestJWTServiceFullFlow:
         assert payload.role == role
         assert payload.type == "access"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_flujo_refresh_token_completo(self, _mock: MagicMock) -> None:
+    def test_flujo_refresh_token_completo(self) -> None:
         """Flujo completo: crear refresh token -> validar -> extraer datos."""
         uid = uuid4()
         tid = uuid4()
         email = "refresh-flow@test.com"
-        svc = JWTService()
+        svc = _make_svc()
 
         token = svc.create_refresh_token(uid, tid, email)
         payload = svc.validate_refresh_token(token)
@@ -759,13 +732,12 @@ class TestJWTServiceFullFlow:
         assert payload.email == email
         assert payload.type == "refresh"
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_flujo_token_pair_completo(self, _mock: MagicMock) -> None:
+    def test_flujo_token_pair_completo(self) -> None:
         """Flujo completo con token pair: ambos tokens validos con datos correctos."""
         uid = uuid4()
         tid = uuid4()
         email = "pair@test.com"
-        svc = JWTService()
+        svc = _make_svc()
 
         pair = svc.create_token_pair(uid, tid, email, "user")
         access_payload = svc.validate_access_token(pair.access_token)
@@ -775,10 +747,9 @@ class TestJWTServiceFullFlow:
         assert refresh_payload.user_id == uid
         assert access_payload.jti != refresh_payload.jti
 
-    @patch("bff_service.security.jwt.get_settings", return_value=_make_mock_settings())
-    def test_hash_token_utilidad_para_revocacion(self, _mock: MagicMock) -> None:
+    def test_hash_token_utilidad_para_revocacion(self) -> None:
         """Verifica que hash_token produce un valor estable para comparacion posterior."""
-        svc = JWTService()
+        svc = _make_svc()
         token = svc.create_refresh_token(uuid4(), uuid4(), "correo-redactado@example.invalid")
 
         # Simular almacenamiento del hash para revocacion

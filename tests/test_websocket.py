@@ -10,12 +10,11 @@ from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser
 from bff_service.api.websocket.manager import (
-    WSClient,
     ConnectionManager,
+    WSClient,
     get_connection_manager,
     reset_connection_manager,
 )
-
 
 # ================================================================================
 # Fixtures
@@ -619,7 +618,8 @@ class TestWebSocketHTTPRoutes:
     @pytest.fixture
     def app_with_ws_routes(self):
         """Create test app with WebSocket routes."""
-        from fastapi import FastAPI, Depends
+        from fastapi import Depends, FastAPI
+
         from bff_service.api.dependencies import get_current_user
         from bff_service.api.websocket.routes import router as ws_router
 
@@ -656,10 +656,10 @@ class TestWebSocketHTTPRoutes:
     @pytest.mark.asyncio
     async def test_get_websocket_stats_for_admin(self, app_with_ws_routes, reset_manager) -> None:
         """Test /ws/stats endpoint for admin user."""
-        from starlette.testclient import TestClient
-
         # Create new app with admin override
         from fastapi import FastAPI
+        from starlette.testclient import TestClient
+
         from bff_service.api.dependencies import get_current_user
         from bff_service.api.websocket.routes import router as ws_router
 
@@ -850,6 +850,7 @@ class TestWebSocketEndpointAuth:
     def test_app(self):
         """Crea una app FastAPI mínima con el router WebSocket."""
         from fastapi import FastAPI
+
         from bff_service.api.websocket.routes import router as ws_router
 
         app = FastAPI()
@@ -904,8 +905,8 @@ class TestWebSocketEndpointAuth:
             role="user",
         )
 
-        with patch("bff_service.api.websocket.routes.JWTService") as mock_jwt_class:
-            mock_jwt_class.return_value.decode_token.return_value = mock_payload
+        with patch("bff_service.api.websocket.routes.get_jwt_service") as mock_jwt_factory:
+            mock_jwt_factory.return_value.decode_token.return_value = mock_payload
 
             with ws_client.websocket_connect("/api/v1/ws") as ws:
                 ws.send_json({"type": "auth", "token": "__REDACTADO_AUTHORIZATION_DE_MICROSERVICES_BFF__"})
