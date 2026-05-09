@@ -430,6 +430,27 @@ class TestLibraryServiceClient:
             assert result["total_items"] == 100
             assert result["total_cards"] == 450
 
+    @pytest.mark.asyncio
+    async def test_get_stats_includes_timeline(
+        self, library_client: LibraryServiceClient
+    ) -> None:
+        """collection_timeline se propaga cuando el library service lo devuelve."""
+        timeline = [{"month": "2025-01", "cards_added": 10}, {"month": "2025-02", "cards_added": 5}]
+        with patch.object(
+            library_client, "_request",
+            new=AsyncMock(return_value={
+                "total_items": 20,
+                "total_cards": 15,
+                "foil_items": 2,
+                "collection_timeline": timeline,
+            })
+        ):
+            result = await library_client.get_stats()
+
+            assert result["collection_timeline"] == timeline
+            assert result["collection_timeline"][0]["month"] == "2025-01"
+            assert result["collection_timeline"][0]["cards_added"] == 10
+
     # ========================================================================
     # Health Check
     # ========================================================================

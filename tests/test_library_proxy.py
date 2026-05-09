@@ -300,6 +300,9 @@ class TestLibraryProxyRoutes:
             "total_items": 100,
             "total_cards": 450,
             "foil_items": 15,
+            "color_breakdown": {"W": 30, "U": 25},
+            "type_breakdown": {"Creature": 60, "Instant": 20},
+            "set_breakdown": {"Dominaria United": 40, "The Brothers' War": 30},
         }
 
         with patch(
@@ -311,6 +314,7 @@ class TestLibraryProxyRoutes:
             assert response.status_code == 200
             data = response.json()
             assert data["total_items"] == 100
+            assert data["set_breakdown"]["Dominaria United"] == 40
 
     # ========================================================================
     # Health Check

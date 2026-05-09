@@ -131,6 +131,10 @@ class Settings(BaseServiceSettings):
         default_factory=lambda: os.environ.get("BFF_AUTH_SERVICE_URL", "http://localhost:8008"),
         description="Auth service base URL",
     )
+    social_service_url: str = Field(
+        default_factory=lambda: os.environ.get("BFF_SOCIAL_SERVICE_URL", "http://localhost:8009"),
+        description="Social service base URL",
+    )
 
     # Timeout for service calls - reads from BFF_SERVICE_TIMEOUT_SECONDS env var
     service_timeout_seconds: float = Field(

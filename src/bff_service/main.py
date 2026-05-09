@@ -1,14 +1,12 @@
 """Main FastAPI application for BFF Service."""
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
 from structlog import get_logger
 
-from bff_service.api.middleware.websocket_compat import JWTAuthMiddlewareASGI
 from bff_service.api.middleware.ip_block import IPBlockService, set_ip_block_service
 from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
 from bff_service.api.middleware.rate_limit import RateLimitMiddleware
@@ -17,6 +15,7 @@ from bff_service.api.middleware.security_headers import (
     SecurityHeadersConfig,
     SecurityHeadersMiddleware,
 )
+from bff_service.api.middleware.websocket_compat import JWTAuthMiddlewareASGI
 from bff_service.api.routes.aggregation import router as aggregation_router
 from bff_service.api.routes.batch import router as batch_router
 from bff_service.api.routes.catalog import router as catalog_router
@@ -28,6 +27,7 @@ from bff_service.api.routes.library import router as library_router
 from bff_service.api.routes.ocr import router as ocr_router
 from bff_service.api.routes.rules import router as rules_router
 from bff_service.api.routes.search import router as search_router
+from bff_service.api.routes.social import router as social_router
 from bff_service.api.websocket.routes import router as websocket_router
 from bff_service.config import get_settings
 from bff_service.db import init_db
@@ -214,6 +214,7 @@ def create_app() -> FastAPI:
     app.include_router(ocr_router, prefix="/api/v1", tags=["OCR"])
     app.include_router(ingest_router, prefix="/api/v1", tags=["Ingest"])
     app.include_router(rules_router, prefix="/api/v1", tags=["Rules"])
+    app.include_router(social_router, prefix="/api/v1", tags=["Social"])
     app.include_router(aggregation_router, prefix="/api/v1", tags=["Aggregation"])
     app.include_router(batch_router, prefix="/api/v1", tags=["Batch"])
     app.include_router(websocket_router, prefix="/api/v1", tags=["WebSocket"])

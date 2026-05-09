@@ -132,6 +132,13 @@ class LocationResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class CollectionTimelinePoint(BaseModel):
+    """Un punto mensual en la evolución de la colección."""
+
+    month: str
+    cards_added: int
+
+
 class LibraryStatsResponse(BaseModel):
     """Response schema for library statistics."""
 
@@ -140,6 +147,8 @@ class LibraryStatsResponse(BaseModel):
     foil_items: int
     color_breakdown: dict[str, int] = {}
     type_breakdown: dict[str, int] = {}
+    set_breakdown: dict[str, int] = {}
+    collection_timeline: list[CollectionTimelinePoint] = []
 
 
 # ================================================================================

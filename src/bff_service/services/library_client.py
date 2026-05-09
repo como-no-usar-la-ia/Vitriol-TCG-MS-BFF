@@ -55,6 +55,7 @@ class LibraryServiceClient(BaseServiceClient):
         min_price: float | None = None,
         max_price: float | None = None,
         location_id: UUID | str | None = None,
+        is_for_sale: bool | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -102,6 +103,8 @@ class LibraryServiceClient(BaseServiceClient):
             params["max_price"] = str(max_price)
         if location_id:
             params["location_id"] = str(location_id)
+        if is_for_sale is not None:
+            params["is_for_sale"] = str(is_for_sale).lower()
 
         logger.info(
             "Listing library items",
@@ -786,6 +789,7 @@ class LibraryServiceClient(BaseServiceClient):
         format_id: UUID | str | None = None,
         location_id: UUID | str | None = None,
         include_archived: bool = False,
+        is_visible: bool | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -815,6 +819,8 @@ class LibraryServiceClient(BaseServiceClient):
             params["location_id"] = str(location_id)
         if include_archived:
             params["include_archived"] = "true"
+        if is_visible is not None:
+            params["is_visible"] = str(is_visible).lower()
 
         logger.info(
             "Listing decks",
