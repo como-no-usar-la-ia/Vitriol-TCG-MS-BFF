@@ -253,3 +253,138 @@ class TestListGameFormats:
             assert "is_active" in item
             assert item["game_id"] == game_id
             assert item["is_active"] is True
+
+
+# ================================================================================
+# Get Game Config
+# ================================================================================
+
+
+class TestGetGameConfig:
+    """Tests para GET /api/v1/games/{game_id}/config."""
+
+    def test_get_game_config_mtg(self, client: TestClient, mock_session) -> None:
+        """Retorna config completa para MTG."""
+        game_id = "550e8400-e29b-41d4-a716-446655440000"
+        result_mock = MagicMock()
+        result_mock.scalar_one_or_none.return_value = "mtg"
+        mock_session.execute.return_value = result_mock
+
+        with patch(
+            "bff_service.api.routes.game.get_async_session",
+            return_value=_make_context_manager(mock_session),
+        ):
+            response = client.get(f"/api/v1/games/{game_id}/config")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["game_id"] == game_id
+            assert data["game_code"] == "mtg"
+            assert "W" in data["colors"]
+            assert "U" in data["colors"]
+            assert "B" in data["colors"]
+            assert "R" in data["colors"]
+            assert "G" in data["colors"]
+            assert "Creature" in data["card_types"]
+            assert "Instant" in data["card_types"]
+            assert "Land" in data["card_types"]
+            assert "common" in data["rarities"]
+            assert "mythic" in data["rarities"]
+            assert "Plains" in data["basic_lands"]
+            assert "Island" in data["basic_lands"]
+            assert data["has_mana_cost"] is True
+            assert data["has_sideboard"] is True
+            assert data["has_commander"] is True
+
+    def test_get_game_config_lairen(self, client: TestClient, mock_session) -> None:
+        """Retorna config de Lairen TCG."""
+        game_id = "660e8400-e29b-41d4-a716-446655440001"
+        result_mock = MagicMock()
+        result_mock.scalar_one_or_none.return_value = "lairen"
+        mock_session.execute.return_value = result_mock
+
+        with patch(
+            "bff_service.api.routes.game.get_async_session",
+            return_value=_make_context_manager(mock_session),
+        ):
+            response = client.get(f"/api/v1/games/{game_id}/config")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["game_code"] == "lairen"
+            assert data["colors"] == []
+            assert data["basic_lands"] == []
+            assert data["has_mana_cost"] is False
+            assert data["has_sideboard"] is False
+            assert data["has_commander"] is False
+            assert "criatura" in data["card_types"]
+            assert "hechizo" in data["card_types"]
+            assert "common" in data["rarities"]
+            assert "legendary" in data["rarities"]
+
+    def test_get_game_config_unknown_game_code(
+        self, client: TestClient, mock_session
+    ) -> None:
+        """Game existente con código desconocido retorna config vacía."""
+        game_id = "770e8400-e29b-41d4-a716-446655440002"
+        result_mock = MagicMock()
+        result_mock.scalar_one_or_none.return_value = "unknown_game"
+        mock_session.execute.return_value = result_mock
+
+        with patch(
+            "bff_service.api.routes.game.get_async_session",
+            return_value=_make_context_manager(mock_session),
+        ):
+            response = client.get(f"/api/v1/games/{game_id}/config")
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["game_code"] == "unknown_game"
+            assert data["colors"] == []
+            assert data["card_types"] == []
+            assert data["rarities"] == []
+            assert data["basic_lands"] == []
+            assert data["has_mana_cost"] is False
+            assert data["has_sideboard"] is False
+            assert data["has_commander"] is False
+
+    def test_get_game_config_not_found(
+        self, client: TestClient, mock_session
+    ) -> None:
+        """Game inexistente retorna 404."""
+        result_mock = MagicMock()
+        result_mock.scalar_one_or_none.return_value = None
+        mock_session.execute.return_value = result_mock
+
+        with patch(
+            "bff_service.api.routes.game.get_async_session",
+            return_value=_make_context_manager(mock_session),
+        ):
+            response = client.get(
+                "/api/v1/games/00000000-0000-0000-0000-000000000000/config"
+            )
+
+            assert response.status_code == 404
+
+    def test_get_game_config_response_structure(
+        self, client: TestClient, mock_session
+    ) -> None:
+        """Verifica que todos los campos __REDACTADO_AUTH__s estén presentes."""
+        game_id = "550e8400-e29b-41d4-a716-446655440000"
+        result_mock = MagicMock()
+        result_mock.scalar_one_or_none.return_value = "mtg"
+        mock_session.execute.return_value = result_mock
+
+        with patch(
+            "bff_service.api.routes.game.get_async_session",
+            return_value=_make_context_manager(mock_session),
+        ):
+            response = client.get(f"/api/v1/games/{game_id}/config")
+
+            data = response.json()
+            required_fields = {
+                "game_id", "game_code", "colors", "card_types",
+                "rarities", "basic_lands", "has_mana_cost",
+                "has_sideboard", "has_commander",
+            }
+            assert required_fields.issubset(data.keys())
