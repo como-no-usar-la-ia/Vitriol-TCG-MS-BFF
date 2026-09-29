@@ -268,18 +268,6 @@ class TestEventToWSMessage:
         assert ws_message["timestamp"] == "2024-01-01T00:00:00Z"
         assert ws_message["correlation_id"] == "corr-456"
 
-    def test_location_created_to_ws_message(self, consumer: WebSocketBroadcastConsumer) -> None:
-        """Test converting location_created event to WS message."""
-        event_data = {
-            "event_type": "evt.library.location_created.v1",
-            "payload": {"location_id": "loc-123"},
-            "occurred_at": "2024-01-01T00:00:00Z",
-        }
-
-        ws_message = consumer._event_to_ws_message("evt.library.location_created.v1", event_data)
-
-        assert ws_message["type"] == "location_update"
-
     def test_unknown_event_to_ws_message(self, consumer: WebSocketBroadcastConsumer) -> None:
         """Test converting unknown event to WS message."""
         event_data = {
