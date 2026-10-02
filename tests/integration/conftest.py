@@ -21,7 +21,7 @@ Default behavior - connects directly to service ports:
 
 import asyncio
 import os
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -30,6 +30,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -41,13 +42,23 @@ pytestmark = pytest.mark.integration
 # Test Database Configuration
 # ================================================================================
 
-# Test database URL (can be overridden with env var)
-# BFF integration tests use mtcg (same as running services) because they test
-# real communication with catalog, library, search services
+# Test database URL (can be overridden with env var).
+# VIT-49: los tests NUNCA operan sobre la DB dev "mtcg" — default y guard
+# garantizan que toda invocación (directa o vía infra/.env.test) resuelva
+# mtcg_test. Apuntar a dev aborta la sesión con error, antes de conectar.
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg"
+    "postgresql+asyncpg://__REDACTADO_URL_CON_CREDENCIAL_DE_MICROSERVICES_SEAR__@localhost:5432/mtcg_test"
 )
+
+_resolved_test_db_name = make_url(TEST_DATABASE_URL).database
+if _resolved_test_db_name == "mtcg":
+    raise RuntimeError(
+        "TEST_DATABASE_URL apunta a la DB de desarrollo "
+        f"({_resolved_test_db_name!r} en {TEST_DATABASE_URL!r}). "
+        "Los tests deben usar la DB de test (mtcg_test); ver infra/.env.test. "
+        "Abortando para no escribir en dev (VIT-49)."
+    )
 
 # Test database engine
 test_engine = create_async_engine(
@@ -670,8 +681,8 @@ async def authenticated_bff_client(
     # Use a password without special chars to avoid escaping issues
     test_password = f"SecurePass{uuid4().hex[:4]}X9"
 
-    # Register the test user
-    register_response = await bff_client.post(
+    # Register the test user (el resultado no se usa: siempre se intenta login)
+    await bff_client.post(
         "/auth/register",
         json={
             "email": test_email,

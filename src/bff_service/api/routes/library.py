@@ -1158,6 +1158,12 @@ class ImportJobStatusResponse(BaseModel):
     errors: list[dict[str, Any]]
 
 
+# Referencias fuertes a las tasks de import en curso: el event loop solo mantiene
+# __REDACTADO_PASSWORD__ references a las tasks y, sin esto, una task puede ser recolectada por el GC
+# a mitad de la importación (anti-patrón documentado en asyncio.create_task).
+_import_background_tasks: set[asyncio.Task[None]] = set()
+
+
 @router.post(
     "/library/import/start",
     response_model=ImportStartResponse,
@@ -1207,7 +1213,9 @@ async def import_start(
             await library_client.close()
             await search_client.close()
 
-    asyncio.create_task(_run_import())
+    task = asyncio.create_task(_run_import())
+    _import_background_tasks.add(task)
+    task.add_done_callback(_import_background_tasks.discard)
 
     return ImportStartResponse(job_id=job_id, status="pending", total=len(request_data.rows))
 

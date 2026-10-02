@@ -136,7 +136,8 @@ filterwarnings = [
     "ignore::DeprecationWarning",
 ]
 markers = [
-    "integration: marks tests as integration tests (deselect with '-m \"not integration\"')"
+    "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
+    "e2e: end-to-end flow tests across multiple services (require full infrastructure: services, NATS, PostgreSQL y workers)",
 ]
 
 [tool.coverage.run]

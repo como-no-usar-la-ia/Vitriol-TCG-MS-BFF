@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -141,6 +142,68 @@ class TestImportStart:
         assert "job_id" in data
         assert data["status"] == "pending"
         assert data["total"] == 1
+
+    def test_import_start_runs_background_task_to_completion(self, client: TestClient) -> None:
+        """La task de import corre en background hasta done y sale del tracking.
+
+        Regresión del anti-patrón asyncio: create_task sin referencia fuerte puede
+        ser GC'eada a mitad de ejecución porque el loop solo la referencia débil.
+        El test verifica el flujo completo con start_import real y los clientes
+        downstream mockeados, y que la task se descarta del set al terminar.
+        """
+        from bff_service.api.routes import library as library_routes
+        from bff_service.services import import_service
+
+        user_id = "00000000-0000-0000-0000-000000000001"  # coincide con mock_user
+
+        with patch(
+            "bff_service.api.routes.library.LibraryServiceClient",
+        ) as mock_library_cls, patch(
+            "bff_service.api.routes.library.SearchServiceClient",
+        ) as mock_search_cls:
+            library_client = AsyncMock()
+            library_client.batch_add_items.return_value = {"created": 1, "skipped": 0, "errors": []}
+            mock_library_cls.return_value = library_client
+
+            search_client = AsyncMock()
+            search_client.find_by_any_translated_name.return_value = {"id": "cat-1"}
+            mock_search_cls.return_value = search_client
+
+            response = client.post(
+                "/api/v1/library/import/start",
+                json={
+                    "rows": [{"Name": "Lightning Bolt", "Qty": "4"}],
+                    "column_mapping": {"name": "Name", "quantity": "Qty"},
+                    "location_id": None,
+                    "deck_id": None,
+                },
+            )
+            assert response.status_code == 202
+            job_id = response.json()["job_id"]
+
+            deadline = time.monotonic() + 5
+            job = import_service.get_job(job_id, user_id)
+            while (
+                job is not None
+                and job.status not in ("done", "failed")
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+                job = import_service.get_job(job_id, user_id)
+
+            assert job is not None
+            assert job.status == "done"
+            assert job.processed == 1
+            assert job.created == 1
+            assert library_client.batch_add_items.await_count == 1
+
+            # la task terminó y fue descartada del set de referencias fuertes
+            deadline = time.monotonic() + 5
+            while library_routes._import_background_tasks and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not library_routes._import_background_tasks
+
+        import_service._import_jobs.pop(job_id, None)
 
     def test_import_start_empty_rows_returns_error(self, client: TestClient) -> None:
         response = client.post(
