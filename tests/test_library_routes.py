@@ -14,9 +14,10 @@ Cubre los 11 endpoints que no estaban testeados:
 - GET /library/import/{job_id}/status
 """
 
-from collections.abc import Generator
+from collections.abc import Coroutine, Generator
 from datetime import datetime, timezone
 from io import BytesIO
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 
@@ -477,12 +478,20 @@ class TestImportStart:
         """Inicia una importación y retorna job_id."""
         mock_job = _mock_job(job_id="job-123", status="pending", total=1)
 
+        def _close_coroutine(coroutine: Coroutine[Any, Any, None]) -> MagicMock:
+            # Parchear create_task evalúa igualmente el argumento: cerrar la coroutine
+            # evita la coroutine huérfana que emite RuntimeWarning "never awaited"
+            # al ser recolectada por el GC en un test posterior.
+            coroutine.close()
+            return MagicMock()
+
         with patch(
             "bff_service.api.routes.library.import_service",
         ) as mock_import, patch(
             "bff_service.api.routes.library.get_connection_manager",
         ), patch(
             "bff_service.api.routes.library.asyncio.create_task",
+            side_effect=_close_coroutine,
         ):
             mock_import.create_job.return_value = mock_job
 
