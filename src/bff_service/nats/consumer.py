@@ -25,9 +25,6 @@ EVENT_SUBJECTS = [
     "evt.library.item_added.v1",
     "evt.library.item_updated.v1",
     "evt.library.item_removed.v1",
-    "evt.library.location_created.v1",
-    "evt.library.location_updated.v1",
-    "evt.library.location_removed.v1",
     "evt.catalog.resolved.v1",
     "evt.ingest.accepted.v1",
 ]
@@ -241,9 +238,6 @@ class WebSocketBroadcastConsumer:
             "evt.library.item_added.v1": "inventory_update",
             "evt.library.item_updated.v1": "inventory_update",
             "evt.library.item_removed.v1": "inventory_update",
-            "evt.library.location_created.v1": "location_update",
-            "evt.library.location_updated.v1": "location_update",
-            "evt.library.location_removed.v1": "location_update",
             "evt.catalog.resolved.v1": "catalog_update",
             "evt.ingest.accepted.v1": "ingest_update",
         }
