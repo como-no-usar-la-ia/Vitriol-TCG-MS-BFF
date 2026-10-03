@@ -1,7 +1,7 @@
 """Tests for Ingest proxy routes."""
 
-from uuid import uuid4
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.ingest import router as ingest_router
-
 
 # ================================================================================
 # Fixtures
@@ -19,8 +18,6 @@ from bff_service.api.routes.ingest import router as ingest_router
 @pytest.fixture
 def app_with_auth(mock_user: CurrentUser) -> FastAPI:
     """Create test app with ingest routes and auth."""
-    from fastapi import Depends
-    from bff_service.api.dependencies import get_current_user
 
     app = FastAPI()
 
@@ -45,7 +42,6 @@ class TestSubmitIngestEndpoint:
     @pytest.mark.asyncio
     async def test_submit_ingestion_success(self, app_with_auth: FastAPI) -> None:
         """Test successful ingestion submission."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         batch_id = uuid4()
         mock_response = {
@@ -80,7 +76,6 @@ class TestSubmitIngestEndpoint:
     @pytest.mark.asyncio
     async def test_submit_ingestion_with_source(self, app_with_auth: FastAPI) -> None:
         """Test ingestion with custom source."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "batch_id": uuid4(),
@@ -112,7 +107,6 @@ class TestSubmitIngestEndpoint:
     @pytest.mark.asyncio
     async def test_submit_ingestion_with_tcg(self, app_with_auth: FastAPI) -> None:
         """Test ingestion with TCG hint."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "batch_id": uuid4(),
@@ -145,7 +139,6 @@ class TestSubmitIngestEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test ingestion with idempotency key."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "batch_id": uuid4(),
@@ -176,7 +169,6 @@ class TestSubmitIngestEndpoint:
     @pytest.mark.asyncio
     async def test_submit_ingestion_with_metadata(self, app_with_auth: FastAPI) -> None:
         """Test ingestion with item metadata."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "batch_id": uuid4(),
@@ -243,7 +235,6 @@ class TestGetIngestStatusEndpoint:
     @pytest.mark.asyncio
     async def test_get_ingestion_status_success(self, app_with_auth: FastAPI) -> None:
         """Test getting ingestion batch status."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         batch_id = uuid4()
         mock_response = {
@@ -276,7 +267,6 @@ class TestGetIngestStatusEndpoint:
     @pytest.mark.asyncio
     async def test_get_ingestion_status_not_found(self, app_with_auth: FastAPI) -> None:
         """Test getting non-existent batch returns 404."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         with patch("bff_service.api.routes.ingest.IngestServiceClient") as MockClient:
             mock_client = MagicMock()
@@ -301,7 +291,6 @@ class TestListIngestBatchesEndpoint:
     @pytest.mark.asyncio
     async def test_list_ingestion_batches_success(self, app_with_auth: FastAPI) -> None:
         """Test listing ingestion batches."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         batch_id = uuid4()
         mock_response = {
@@ -340,7 +329,6 @@ class TestListIngestBatchesEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test listing batches with pagination."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "items": [],
@@ -369,7 +357,6 @@ class TestListIngestBatchesEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test listing batches with status filter."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "items": [],
@@ -403,7 +390,6 @@ class TestIngestHealthEndpoint:
     @pytest.mark.asyncio
     async def test_ingest_health_success(self, app_with_auth: FastAPI) -> None:
         """Test ingest service health check."""
-        from bff_service.services.ingest_client import IngestServiceClient
 
         mock_response = {
             "status": "healthy",

@@ -8,10 +8,9 @@ import asyncio
 import json
 
 import pytest
-import pytest_asyncio
 import websockets
-from websockets.exceptions import ConnectionClosedError
 from httpx import AsyncClient
+from websockets.exceptions import ConnectionClosedError
 
 
 async def _ws_connect_and_auth(uri: str, token: str):
@@ -47,7 +46,7 @@ async def test_e2e_bff_websocket_connect_with_token(
                 message = await asyncio.wait_for(ws.recv(), timeout=5)
                 data = json.loads(message)
                 assert isinstance(data, dict), "Expected JSON message"
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     except Exception as e:
@@ -63,7 +62,7 @@ async def test_e2e_bff_websocket_auth_required(
     uri = "ws://localhost:8000/api/v1/ws"
 
     try:
-        async with websockets.connect(uri, close_timeout=10) as ws:
+        async with websockets.connect(uri, close_timeout=10):
             # No enviar auth — el servidor cierra en ~5s con code 1008
             await asyncio.sleep(6)
     except ConnectionClosedError as e:
@@ -99,7 +98,7 @@ async def test_e2e_bff_websocket_send_message(
             for _ in range(2):
                 try:
                     await asyncio.wait_for(ws.recv(), timeout=3)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     break
 
             # Enviar mensaje de test
@@ -110,7 +109,7 @@ async def test_e2e_bff_websocket_send_message(
                 response = await asyncio.wait_for(ws.recv(), timeout=5)
                 response_data = json.loads(response)
                 assert isinstance(response_data, dict)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     except Exception as e:
@@ -131,7 +130,7 @@ async def test_e2e_bff_websocket_heartbeat(
     uri = "ws://localhost:8000/api/v1/ws"
 
     try:
-        ws = await _ws_connect_and_auth(uri, token)
+        await _ws_connect_and_auth(uri, token)
         async with websockets.connect(uri, close_timeout=5, ping_interval=None) as websocket:
             # Enviar auth
             await websocket.send(json.dumps({"type": "auth", "token": token}))
@@ -143,7 +142,7 @@ async def test_e2e_bff_websocket_heartbeat(
                 try:
                     message = await asyncio.wait_for(websocket.recv(), timeout=0.5)
                     messages_received.append(message)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
 
             assert True, "WebSocket connection stayed open"
@@ -196,7 +195,7 @@ async def test_e2e_bff_websocket_invalid_token(
             try:
                 await asyncio.wait_for(ws.recv(), timeout=3)
                 pytest.fail("Debería haber cerrado la conexión con 1008")
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pytest.fail("Timeout esperando close del servidor")
     except ConnectionClosedError as e:
         assert e.code == 1008, f"Expected close code 1008, got {e.code}"
@@ -219,7 +218,7 @@ async def test_e2e_bff_websocket_concurrent_connections(
 
     try:
         connections = []
-        for i in range(3):
+        for _ in range(3):
             ws = await _ws_connect_and_auth(uri, token)
             connections.append(ws)
 
@@ -253,7 +252,7 @@ async def test_e2e_bff_websocket_json_format(
                 message = await asyncio.wait_for(ws.recv(), timeout=3)
                 data = json.loads(message)
                 assert isinstance(data, dict), "Message should be JSON object"
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     except Exception as e:

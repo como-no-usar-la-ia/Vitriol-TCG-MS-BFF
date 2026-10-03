@@ -9,7 +9,7 @@ Provides common functionality for all service clients including:
 
 import asyncio
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any, TypeVar
 from uuid import UUID
 

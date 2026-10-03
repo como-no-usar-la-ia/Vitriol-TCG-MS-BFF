@@ -8,20 +8,18 @@ import asyncio
 import csv
 import io
 import os
-from typing import Annotated, Any
-from uuid import UUID
+from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-
 from structlog import get_logger
 
-from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
-from bff_service.observability.logging_config import log_workflow_event
+from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.api.streaming import stream_ndjson, stream_sse
 from bff_service.api.websocket.manager import get_connection_manager
 from bff_service.config import get_settings
+from bff_service.observability.logging_config import log_workflow_event
 from bff_service.services import import_service
 from bff_service.services.library_client import LibraryServiceClient
 from bff_service.services.search_client import SearchServiceClient
@@ -996,7 +994,7 @@ ALLOWED_IMPORT_CONTENT_TYPES = {
 
 def _detect_column_mapping(columns: list[str]) -> dict[str, str | None]:
     """Auto-detect which CSV column maps to which import field."""
-    mapping: dict[str, str | None] = {field: None for field in _COLUMN_ALIASES}
+    mapping: dict[str, str | None] = dict.fromkeys(_COLUMN_ALIASES)
     normalized = {col.strip().lower(): col for col in columns}
 
     for field, aliases in _COLUMN_ALIASES.items():

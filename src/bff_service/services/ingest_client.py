@@ -4,7 +4,6 @@ Provides HTTP client for communicating with the Ingest Service.
 Handles card ingestion submission, status tracking, and batch listing.
 """
 
-from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +12,8 @@ from structlog import get_logger
 from bff_service.config import get_settings
 from bff_service.services.base_client import (
     BaseServiceClient,
+)
+from bff_service.services.base_client import (
     NotFoundError as ServiceNotFoundError,
 )
 

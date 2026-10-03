@@ -1,7 +1,8 @@
 """Tests for IP blocking service."""
 
-import pytest
 from datetime import UTC, datetime, timedelta
+
+import pytest
 
 from bff_service.api.middleware.ip_block import (
     BlockEntry,
@@ -142,7 +143,7 @@ class TestMemoryIPBlockStore:
     async def test_extend_existing_block(self):
         """Test extending an existing block."""
         store = MemoryIPBlockStore()
-        entry1 = await store.block_ip("192.0.2.21", reason="test1", duration_seconds=3600)
+        await store.block_ip("192.0.2.21", reason="test1", duration_seconds=3600)
         entry2 = await store.block_ip("192.0.2.21", reason="test2", duration_seconds=3600)
 
         assert entry2.block_count == 2

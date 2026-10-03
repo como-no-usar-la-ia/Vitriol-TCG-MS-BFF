@@ -9,14 +9,12 @@ connections because it wraps the ASGI app and tries to handle everything
 as HTTP first, which breaks the WebSocket upgrade handshake.
 """
 
-from typing import Any, Awaitable, Callable
+from typing import Any
 
-from starlette.datastructures import Headers
 from starlette.requests import Request
-from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from bff_service.security.jwt import JWTService, get_jwt_service
+from bff_service.security.jwt import get_jwt_service
 
 
 class JWTAuthMiddlewareASGI:
@@ -65,7 +63,10 @@ class JWTAuthMiddlewareASGI:
             # If JWT service fails to initialize, log but continue
             # WebSocket endpoints will handle their own auth
             import warnings
-            warnings.warn(f"JWT service initialization failed: {e}. WebSocket endpoints will handle their own auth.")
+            warnings.warn(
+                f"JWT service initialization failed: {e}. WebSocket endpoints will handle their own auth.",
+                stacklevel=2,
+            )
             self._jwt_service = None
 
     def __getattr__(self, name: str) -> Any:

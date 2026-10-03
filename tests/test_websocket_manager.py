@@ -4,19 +4,18 @@ import asyncio
 import json
 import time
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import WebSocket
 
 from bff_service.api.dependencies import CurrentUser
 from bff_service.api.websocket.manager import (
-    WSClient,
     ConnectionManager,
+    WSClient,
     get_connection_manager,
     reset_connection_manager,
 )
-
 
 # ================================================================================
 # Fixtures
@@ -65,13 +64,13 @@ class TestWSClientIsAlive:
     """Tests para detección de clientes muertos."""
 
     def _make_client(self, **overrides) -> WSClient:
-        defaults = dict(
-            id="c1",
-            websocket=MagicMock(spec=WebSocket),
-            user_id="u1",
-            tenant_id="t1",
-            connected_at=datetime.now(UTC),
-        )
+        defaults = {
+            "id": "c1",
+            "websocket": MagicMock(spec=WebSocket),
+            "user_id": "u1",
+            "tenant_id": "t1",
+            "connected_at": datetime.now(UTC),
+        }
         defaults.update(overrides)
         return WSClient(**defaults)
 

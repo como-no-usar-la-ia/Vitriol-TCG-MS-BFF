@@ -13,15 +13,14 @@ Example:
     python websocket_client.py $TOKEN ws://localhost:8000/ws
 """
 
-import asyncio
 import argparse
+import asyncio
 import json
 import time
 from typing import Any
 
 import websockets
 from websockets.exceptions import ConnectionClosed, ConnectionClosedError
-
 
 # Configuration
 DEFAULT_URL = "ws://localhost:8000/ws"

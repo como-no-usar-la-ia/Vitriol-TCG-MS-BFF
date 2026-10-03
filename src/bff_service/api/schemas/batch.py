@@ -4,7 +4,6 @@ Provides request/response models for batch API operations.
 """
 
 from typing import Any
-from uuid import UUID
 
 from pydantic import BaseModel, Field
 

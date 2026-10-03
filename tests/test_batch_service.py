@@ -1,13 +1,13 @@
 """Tests for Batch service."""
 
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
+from bff_service.api.schemas.batch import BatchOperation, BatchRequest
 from bff_service.services.batch_service import BatchService
-from bff_service.api.schemas.batch import BatchRequest, BatchOperation
 
 
 class TestBatchServiceInit:
@@ -106,7 +106,6 @@ class TestExecuteOperation:
     @pytest.mark.asyncio
     async def test_execute_get_operation_catalog(self, service: BatchService) -> None:
         """Test executing GET operation against catalog with correct call parameters."""
-        from bff_service.api.schemas.batch import BatchOperation
 
         operation = BatchOperation(
             operation_id="op1",
@@ -142,7 +141,6 @@ class TestExecuteOperation:
     @pytest.mark.asyncio
     async def test_execute_post_operation_library(self, service: BatchService) -> None:
         """Test executing POST operation against library."""
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._library_client.post = AsyncMock(return_value={"id": "item1"})
 
@@ -166,7 +164,6 @@ class TestExecuteOperation:
     @pytest.mark.asyncio
     async def test_execute_put_operation(self, service: BatchService) -> None:
         """Test executing PUT operation."""
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._catalog_client.put = AsyncMock(return_value={"updated": True})
 
@@ -189,7 +186,6 @@ class TestExecuteOperation:
     @pytest.mark.asyncio
     async def test_execute_delete_operation(self, service: BatchService) -> None:
         """Test executing DELETE operation."""
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._library_client.delete = AsyncMock(return_value=None)
 
@@ -213,7 +209,6 @@ class TestExecuteOperation:
     async def test_execute_operation_with_timeout_error(self, service: BatchService) -> None:
         """Test operation with timeout error."""
         from bff_service.services.base_client import ServiceTimeoutError
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._catalog_client.get = AsyncMock(
             side_effect=ServiceTimeoutError("Timeout", "catalog")
@@ -239,7 +234,6 @@ class TestExecuteOperation:
     async def test_execute_operation_with_not_found(self, service: BatchService) -> None:
         """Test operation with 404 error."""
         from bff_service.services.base_client import NotFoundError
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._catalog_client.get = AsyncMock(
             side_effect=NotFoundError("Not found", "catalog", 404)
@@ -264,7 +258,6 @@ class TestExecuteOperation:
     @pytest.mark.asyncio
     async def test_execute_operation_with_unexpected_error(self, service: BatchService) -> None:
         """Test operation with unexpected exception."""
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._catalog_client.get = AsyncMock(
             side_effect=RuntimeError("Unexpected error")
@@ -308,7 +301,6 @@ class TestExecuteBatch:
     @pytest.mark.asyncio
     async def test_execute_batch_success(self, service: BatchService) -> None:
         """Test successful batch execution."""
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._catalog_client.get = AsyncMock(return_value={"id": "card1"})
         service._library_client.get = AsyncMock(return_value={"items": []})
@@ -346,7 +338,6 @@ class TestExecuteBatch:
     async def test_execute_batch_with_failure(self, service: BatchService) -> None:
         """Test batch execution with one failure."""
         from bff_service.services.base_client import NotFoundError
-        from bff_service.api.schemas.batch import BatchOperation
 
         service._catalog_client.get = AsyncMock(return_value={"id": "card1"})
         service._library_client.get = AsyncMock(
@@ -385,17 +376,16 @@ class TestExecuteBatch:
         """Test batch execution with no operations."""
         # Pydantic will validate this before we get to execute_batch
         # So we test the ValueError path with a manually created request
-        from bff_service.api.schemas.batch import BatchRequest, BatchOperation
+        from bff_service.api.schemas.batch import BatchRequest
 
         # Create with empty list - Pydantic should catch this
-        with pytest.raises(Exception):  # Pydantic validation error
+        with pytest.raises(ValidationError):  # Pydantic validation error
             BatchRequest(operations=[])
 
     @pytest.mark.asyncio
     async def test_execute_batch_timeout(self, service: BatchService) -> None:
         """Test batch execution with timeout."""
         import asyncio
-        from bff_service.api.schemas.batch import BatchOperation
 
         # Create slow operation
         async def slow_operation(*args, **kwargs):
@@ -425,40 +415,6 @@ class TestExecuteBatch:
         assert len(result.results) == 1
         assert result.results[0].success is False
         assert "timeout" in result.results[0].error.lower() or "Timeout" in result.results[0].error
-
-    @pytest.mark.asyncio
-    async def test_execute_batch_timeout(self, service: BatchService) -> None:
-        """Test batch execution with timeout."""
-        import asyncio
-        from bff_service.api.schemas.batch import BatchOperation
-
-        # Create slow operation
-        async def slow_operation(*args, **kwargs):
-            await asyncio.sleep(10)
-            return {}
-
-        service._catalog_client.get = slow_operation
-
-        operations = [
-            BatchOperation(
-                operation_id="op_slow",
-                service="catalog",
-                method="GET",
-                path="/catalog/items",
-            ),
-        ]
-
-        request = BatchRequest(operations=operations, timeout_seconds=1.0)
-
-        result = await service.execute_batch(
-            request=request,
-            tenant_id=str(uuid4()),
-            user_id=str(uuid4()),
-        )
-
-        assert len(result.results) == 1
-        assert result.results[0].success is False
-        assert "timeout" in result.results[0].error.lower()
 
 
 class TestClose:

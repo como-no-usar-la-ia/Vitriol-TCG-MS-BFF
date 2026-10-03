@@ -10,15 +10,11 @@ Note: These tests require:
 - All workers running (catalog consumer, library consumer, outbox relays)
 """
 
-import os
-from uuid import UUID, uuid4
 import asyncio
-import json
+import os
 
 import pytest
-import pytest_asyncio
-from httpx import AsyncClient, TimeoutException
-
+from httpx import AsyncClient
 
 # Skip all E2E tests unless explicitly enabled
 # Set E2E_TESTS_ENABLED=1 to run these tests
@@ -97,7 +93,7 @@ async def test_e2e_complete_card_ingestion_flow(
                     f"Catalog/Library consumers may not be running. "
                     f"Start them with: catalog-service consumer & library-service consumer")
     elif final_status == "failed":
-        pytest.fail(f"Ingestion failed - check Catalog/Library service logs")
+        pytest.fail("Ingestion failed - check Catalog/Library service logs")
 
     assert final_status == "completed", f"Ingestion did not complete successfully, got status: {final_status}"
 

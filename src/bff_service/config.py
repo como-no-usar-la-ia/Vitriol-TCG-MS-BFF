@@ -9,8 +9,6 @@ from pydantic_settings import SettingsConfigDict
 
 from mtcg_common.config import BaseServiceSettings
 from mtcg_common.security.config_validator import (
-    SecurityValidator,
-    generate_secret_key,
     is_insecure_default,
 )
 
@@ -330,7 +328,7 @@ class Settings(BaseServiceSettings):
                 raise ValueError(
                     "JWT_SECRET_KEY cannot use default value in production. "
                     "Set BFF_JWT_SECRET_KEY environment variable to a secure random value "
-                    f"(at least 32 characters). Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
+                    "(at least 32 characters). Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
                 )
             if len(v) < 32:
                 raise ValueError(

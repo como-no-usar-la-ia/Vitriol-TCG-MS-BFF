@@ -1,16 +1,14 @@
 """Tests for OCR proxy routes."""
 
-from uuid import uuid4
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import bff_service.api.routes.ocr as ocr_module
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.ocr import router as ocr_router
-import bff_service.api.routes.ocr as ocr_module
-
 
 # ================================================================================
 # Fixtures
@@ -20,8 +18,6 @@ import bff_service.api.routes.ocr as ocr_module
 @pytest.fixture
 def app_with_auth(mock_user: CurrentUser) -> FastAPI:
     """Create test app with OCR routes and auth."""
-    from fastapi import Depends
-    from bff_service.api.dependencies import get_current_user
 
     app = FastAPI()
 
@@ -64,7 +60,6 @@ class TestOCRExtractEndpoint:
         self, app_with_auth: FastAPI, sample_image_base64: str
     ) -> None:
         """Test successful text extraction."""
-        from bff_service.services.ocr_client import OCRServiceClient
 
         mock_response = {
             "text": "Lightning Bolt",
@@ -100,7 +95,6 @@ class TestOCRExtractEndpoint:
         self, app_with_auth: FastAPI, sample_image_base64: str
     ) -> None:
         """Test extraction with default region."""
-        from bff_service.services.ocr_client import OCRServiceClient
 
         mock_response = {
             "text": "Test",
@@ -133,7 +127,6 @@ class TestOCRExtractEndpoint:
         self, app_with_auth: FastAPI, sample_image_base64: str
     ) -> None:
         """Test extraction with full region."""
-        from bff_service.services.ocr_client import OCRServiceClient
 
         mock_response = {
             "text": "Full Text",
@@ -467,7 +460,6 @@ class TestOCRHealthEndpoint:
 
     def test_health_success(self) -> None:
         """Test successful health check."""
-        from bff_service.services.ocr_client import OCRServiceClient
 
         mock_response = {
             "status": "healthy",

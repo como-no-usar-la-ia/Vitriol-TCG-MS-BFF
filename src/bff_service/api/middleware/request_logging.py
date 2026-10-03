@@ -20,13 +20,14 @@ import time
 import uuid
 from typing import Any
 
+from starlette.datastructures import Headers
+from structlog.contextvars import bind_contextvars, unbind_contextvars
+from structlog.stdlib import get_logger
+
 from bff_service.observability.logging_config import (
     log_request_event,
     log_websocket_event,
 )
-from starlette.datastructures import Headers
-from structlog.contextvars import bind_contextvars, unbind_contextvars
-from structlog.stdlib import get_logger
 
 logger = get_logger(__name__)
 
@@ -176,7 +177,6 @@ class RequestLoggingMiddleware:
             send: ASGI send callable
         """
         connection_id = str(uuid.uuid4())
-        headers = Headers(scope=scope)
         client_ip = self._get_client_ip(scope)
 
         # Log handshake

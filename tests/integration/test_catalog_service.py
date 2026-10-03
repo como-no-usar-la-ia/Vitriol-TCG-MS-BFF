@@ -4,7 +4,7 @@ These tests verify that the BFF can correctly communicate with
 the real Catalog Service.
 """
 
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
@@ -12,11 +12,7 @@ from httpx import AsyncClient
 
 from .conftest import (
     assert_valid_catalog_card,
-    CATALOG_SERVICE_URL,
-    TEST_TENANT_CODE,
-    TEST_USER_ID,
 )
-
 
 # ================================================================================
 # Health Check Tests

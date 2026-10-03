@@ -6,12 +6,11 @@ to connected WebSocket clients based on user_id and tenant_id.
 
 import asyncio
 import json
-import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from nats.js import JetStreamContext
-from nats.js.api import ConsumerConfig, AckPolicy, DeliverPolicy
+from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 from nats.js.errors import NotFoundError
 from structlog import get_logger
 
@@ -129,7 +128,7 @@ class WebSocketBroadcastConsumer:
                 else:
                     await asyncio.sleep(0.05)
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # No messages
                 if not self._running:
                     break
@@ -197,7 +196,7 @@ class WebSocketBroadcastConsumer:
 
             self._broadcasts_sent += recipients
             self._messages_processed += 1
-            self._last_processed_at = datetime.now(timezone.utc)
+            self._last_processed_at = datetime.now(UTC)
 
             logger.debug(
                 "Event broadcast to WebSocket clients",
@@ -248,7 +247,7 @@ class WebSocketBroadcastConsumer:
             "type": ws_type,
             "event_type": event_type,
             "data": event_data.get("payload", {}),
-            "timestamp": event_data.get("occurred_at", datetime.now(timezone.utc).isoformat()),
+            "timestamp": event_data.get("occurred_at", datetime.now(UTC).isoformat()),
             "correlation_id": event_data.get("correlation_id"),
         }
 

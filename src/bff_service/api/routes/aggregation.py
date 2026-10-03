@@ -4,7 +4,6 @@ Endpoints that combine data from multiple downstream services
 (Catalog, Library) into single, optimized responses.
 """
 
-from typing import Annotated
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
@@ -12,8 +11,6 @@ from pydantic import BaseModel, Field
 from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.services.aggregation import (
     AggregationService,
-    CardWithInventory,
-    SearchResultWithInventory,
 )
 
 router = APIRouter()

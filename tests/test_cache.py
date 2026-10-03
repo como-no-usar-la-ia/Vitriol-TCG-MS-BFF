@@ -1,9 +1,7 @@
 """Tests for cache service and backends."""
 
-from collections.abc import Generator
 from datetime import UTC as datetime_UTC
 from datetime import datetime, timedelta
-import os
 from unittest.mock import patch
 
 import pytest
@@ -11,7 +9,6 @@ import pytest
 from bff_service.api.middleware.cache import (
     CacheService,
     MemoryCacheBackend,
-    RedisCacheBackend,
 )
 
 

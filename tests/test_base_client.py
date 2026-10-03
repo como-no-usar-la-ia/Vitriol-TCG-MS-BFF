@@ -1,24 +1,27 @@
 """Tests for base service client."""
 
-from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from httpx import HTTPStatusError, NetworkError, RequestError, Response, TimeoutException
+from httpx import HTTPStatusError, NetworkError, Response, TimeoutException
 
 from bff_service.services.base_client import (
-    BaseServiceClient,
     BadRequestError,
+    BaseServiceClient,
     ConflictError,
     ForbiddenError,
     InternalServiceError,
-    NotFoundError as ServiceNotFoundError,
     ServiceClientError,
     ServiceTimeoutError,
     ServiceUnavailableError,
-    UnauthorizedError as ServiceUnauthorizedError,
     UnprocessableEntityError,
     _status_code_to_error,
+)
+from bff_service.services.base_client import (
+    NotFoundError as ServiceNotFoundError,
+)
+from bff_service.services.base_client import (
+    UnauthorizedError as ServiceUnauthorizedError,
 )
 
 

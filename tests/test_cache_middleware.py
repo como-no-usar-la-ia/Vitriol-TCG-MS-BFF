@@ -13,7 +13,6 @@ from bff_service.api.middleware.cache import (
     RedisCacheBackend,
 )
 
-
 # ================================================================================
 # Fixtures
 # ================================================================================
@@ -119,7 +118,6 @@ class TestRedisCacheBackendInit:
     def test_init_redis_not_installed(self) -> None:
         """Test that missing redis raises ImportError."""
         # Use importlib to simulate missing module
-        import importlib
         import sys
 
         redis_module = sys.modules.get("redis.asyncio")

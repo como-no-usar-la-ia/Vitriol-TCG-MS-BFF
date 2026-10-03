@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.rules import router as rules_router
 
-
 # ================================================================================
 # Fixtures
 # ================================================================================

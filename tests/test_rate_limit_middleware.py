@@ -1,14 +1,11 @@
 """Tests for Rate Limit Middleware."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi import FastAPI, Request
 from starlette.testclient import TestClient
-from httpx import HTTPStatusError
 
 from bff_service.api.middleware.rate_limit import (
     MemoryRateLimiter,
@@ -112,8 +109,8 @@ class TestMemoryRateLimiterCleanup:
 
     def test_cleanup_old_entries(self) -> None:
         """Test cleanup of old entries from window."""
-        from collections import deque
         import time
+        from collections import deque
 
         limiter = MemoryRateLimiter()
         now = time.time()
@@ -635,7 +632,6 @@ class TestRateLimitMiddlewareDispatch:
         def health():
             return {"status": "healthy"}
 
-        middleware = RateLimitMiddleware(app, enabled=True, use_memory=True)
         app.add_middleware(RateLimitMiddleware, enabled=True, use_memory=True)
 
         client = TestClient(app)
@@ -653,7 +649,6 @@ class TestRateLimitMiddlewareDispatch:
         def docs():
             return {"docs": "available"}
 
-        middleware = RateLimitMiddleware(app, enabled=True, use_memory=True)
         app.add_middleware(RateLimitMiddleware, enabled=True, use_memory=True)
 
         client = TestClient(app)
@@ -670,7 +665,6 @@ class TestRateLimitMiddlewareDispatch:
         def test():
             return {"test": "data"}
 
-        middleware = RateLimitMiddleware(app, enabled=False)
         app.add_middleware(RateLimitMiddleware, enabled=False)
 
         client = TestClient(app)
@@ -698,14 +692,13 @@ class TestRateLimitMiddlewareDispatch:
         )
 
         # Simulate multiple requests from same IP
-        from starlette.types import Scope, Receive, Send
 
         responses = []
 
         async def receive():
             return {"type": "http.request"}
 
-        for i in range(7):
+        for _ in range(7):
             scope = {
                 "type": "http",
                 "method": "GET",
@@ -736,12 +729,6 @@ class TestRateLimitMiddlewareDispatch:
         def test():
             return {"test": "data"}
 
-        middleware = RateLimitMiddleware(
-            app,
-            enabled=True,
-            use_memory=True,
-            per_ip_limit=10,
-        )
         app.add_middleware(RateLimitMiddleware, enabled=True, use_memory=True, per_ip_limit=10)
 
         client = TestClient(app)
@@ -770,7 +757,6 @@ class TestRateLimitMiddlewareDispatch:
         )
 
         # Simulate request with user context
-        from starlette.types import Scope
 
         responses = []
         user_id = "user-123"
@@ -778,7 +764,7 @@ class TestRateLimitMiddlewareDispatch:
         async def receive():
             return {"type": "http.request"}
 
-        for i in range(7):
+        for _ in range(7):
             scope = {
                 "type": "http",
                 "method": "GET",
@@ -817,7 +803,6 @@ class TestRateLimitMiddlewareDispatch:
         )
 
         # Simulate request with tenant context
-        from starlette.types import Scope
 
         responses = []
         tenant_id = "tenant-789"
@@ -825,7 +810,7 @@ class TestRateLimitMiddlewareDispatch:
         async def receive():
             return {"type": "http.request"}
 
-        for i in range(5):
+        for _ in range(5):
             scope = {
                 "type": "http",
                 "method": "GET",

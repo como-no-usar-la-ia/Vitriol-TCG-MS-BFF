@@ -4,9 +4,8 @@ These tests verify that the BFF correctly proxies requests to downstream service
 and returns responses without modification.
 """
 
-import pytest
-import pytest_asyncio
 import httpx
+import pytest
 from httpx import AsyncClient
 
 

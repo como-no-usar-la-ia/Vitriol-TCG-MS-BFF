@@ -6,8 +6,7 @@ services in parallel, with timeout handling and graceful degradation.
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from structlog import get_logger
 
@@ -17,10 +16,9 @@ from bff_service.api.schemas.batch import (
     BatchResponse,
     BatchResult,
 )
-from bff_service.config import get_settings
 from bff_service.services.base_client import (
-    BaseServiceClient,
     BadRequestError,
+    BaseServiceClient,
     InternalServiceError,
     NotFoundError,
     ServiceClientError,
@@ -323,7 +321,7 @@ class BatchService:
                 asyncio.gather(*tasks, return_exceptions=True),
                 timeout=request.timeout_seconds,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 "Batch operations timeout",
                 batch_id=batch_id,

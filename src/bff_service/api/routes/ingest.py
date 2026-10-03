@@ -4,13 +4,12 @@ Proxies requests to the Ingest Service while propagating
 tenant/user context from JWT authentication.
 """
 
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.services.ingest_client import IngestServiceClient
 
 router = APIRouter()

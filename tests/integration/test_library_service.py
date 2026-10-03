@@ -5,18 +5,14 @@ the real Library Service.
 """
 
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 
 from .conftest import (
     assert_valid_library_item,
-    TEST_TENANT_CODE,
-    TEST_USER_ID,
 )
-
 
 # ================================================================================
 # Library Item CRUD Tests

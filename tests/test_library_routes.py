@@ -14,19 +14,18 @@ Cubre los 11 endpoints que no estaban testeados:
 - GET /library/import/{job_id}/status
 """
 
+import uuid
 from collections.abc import Coroutine, Generator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
+from bff_service.api.dependencies import get_current_user
 from bff_service.main import create_app
-from bff_service.api.dependencies import CurrentUser, get_current_user
-
 
 # ================================================================================
 # Fixtures
@@ -54,7 +53,7 @@ def client(test_app, mock_user) -> Generator[TestClient, None, None]:
     test_app.dependency_overrides.clear()
 
 
-NOW = datetime.now(timezone.utc).isoformat()
+NOW = datetime.now(UTC).isoformat()
 
 
 def _sample_item(overrides: dict | None = None) -> dict:

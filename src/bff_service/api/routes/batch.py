@@ -3,9 +3,8 @@
 Endpoints for executing multiple operations in a single HTTP request.
 """
 
-from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 
 from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.api.schemas.batch import (

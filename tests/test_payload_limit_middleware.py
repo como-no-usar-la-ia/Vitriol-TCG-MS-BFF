@@ -1,7 +1,5 @@
 """Tests for payload size limiting middleware."""
 
-import pytest
-from fastapi import Response, status
 from fastapi.testclient import TestClient
 
 from bff_service.api.middleware.payload_limit import PayloadSizeMiddleware
@@ -123,7 +121,7 @@ class TestPayloadSizeIntegration:
         client = TestClient(app)
 
         # Invalid Content-Length value
-        response = client.post(
+        client.post(
             "/api/v1/auth/login",
             json={"username": "test"},
             headers={"Content-Length": "invalid"},
@@ -153,11 +151,6 @@ class TestPayloadSizeIntegration:
 
     def test_websocket_passthrough(self):
         """Test that WebSocket connections are passed through without size checks."""
-        from fastapi import FastAPI
-
-        app = FastAPI()
-        middleware = PayloadSizeMiddleware(app)
-
         # WebSocket scope should be passed through (type != "http")
         scope = {
             "type": "websocket",

@@ -1,7 +1,7 @@
 """Tests del motor de generación de PDF de proxies."""
 
 import io
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -11,7 +11,6 @@ from bff_service.services.proxy_generator import (
     ProxyGeneratorOptions,
     cards_from_deck_response,
 )
-
 
 # ================================================================================
 # Fixtures

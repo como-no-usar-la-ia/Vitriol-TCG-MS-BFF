@@ -20,11 +20,6 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 
-from .conftest import (
-    TEST_USER_ID,
-)
-
-
 # ================================================================================
 # Fixtures for Deckbuilder Tests
 # ================================================================================

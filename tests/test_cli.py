@@ -1,11 +1,9 @@
 """Tests for BFF CLI commands."""
 
-import sys
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import click
 from click.testing import CliRunner
-import pytest
 
 from bff_service.cli import cli, get_version
 

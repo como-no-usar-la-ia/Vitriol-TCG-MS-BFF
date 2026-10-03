@@ -1,7 +1,7 @@
 """Tests for Search proxy routes."""
 
-from uuid import uuid4
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.search import router as search_router
-
 
 # ================================================================================
 # Fixtures
@@ -19,8 +18,6 @@ from bff_service.api.routes.search import router as search_router
 @pytest.fixture
 def app_with_auth(mock_user: CurrentUser) -> FastAPI:
     """Create test app with search routes and auth."""
-    from fastapi import Depends
-    from bff_service.api.dependencies import get_current_user
 
     app = FastAPI()
 
@@ -45,7 +42,6 @@ class TestSearchEndpoint:
     @pytest.mark.asyncio
     async def test_search_success(self, app_with_auth: FastAPI) -> None:
         """Test successful catalog search."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "items": [
@@ -83,7 +79,6 @@ class TestSearchEndpoint:
     @pytest.mark.asyncio
     async def test_search_with_filters(self, app_with_auth: FastAPI) -> None:
         """Test search with filters."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "items": [],
@@ -144,7 +139,6 @@ class TestSearchGetEndpoint:
     @pytest.mark.asyncio
     async def test_search_get_success(self, app_with_auth: FastAPI) -> None:
         """Test successful catalog search via GET."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "items": [
@@ -176,7 +170,6 @@ class TestSearchGetEndpoint:
     @pytest.mark.asyncio
     async def test_search_get_with_colors(self, app_with_auth: FastAPI) -> None:
         """Test search GET with colors parameter."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "items": [],
@@ -212,7 +205,6 @@ class TestSuggestEndpoint:
     @pytest.mark.asyncio
     async def test_suggest_success(self, app_with_auth: FastAPI) -> None:
         """Test successful autocomplete suggestions."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "items": [
@@ -254,7 +246,6 @@ class TestGetItemEndpoint:
     @pytest.mark.asyncio
     async def test_get_item_success(self, app_with_auth: FastAPI) -> None:
         """Test getting catalog item by ID."""
-        from bff_service.services.search_client import SearchServiceClient
 
         item_id = uuid4()
         mock_response = {
@@ -279,7 +270,6 @@ class TestGetItemEndpoint:
     @pytest.mark.asyncio
     async def test_get_item_not_found(self, app_with_auth: FastAPI) -> None:
         """Test getting non-existent item returns 404."""
-        from bff_service.services.search_client import SearchServiceClient
 
         with patch("bff_service.api.routes.search.SearchServiceClient") as MockClient:
             mock_client = MagicMock()
@@ -304,7 +294,6 @@ class TestGetSetsEndpoint:
     @pytest.mark.asyncio
     async def test_get_sets_success(self, app_with_auth: FastAPI) -> None:
         """Test getting all card sets."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "sets": [
@@ -340,7 +329,6 @@ class TestGetRaritiesEndpoint:
     @pytest.mark.asyncio
     async def test_get_rarities_success(self, app_with_auth: FastAPI) -> None:
         """Test getting all rarities."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "rarities": ["common", "uncommon", "rare", "mythic"]
@@ -371,7 +359,6 @@ class TestGetTypesEndpoint:
     @pytest.mark.asyncio
     async def test_get_types_success(self, app_with_auth: FastAPI) -> None:
         """Test getting all card types."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "types": ["Creature", "Instant", "Sorcery", "Artifact"]
@@ -402,7 +389,6 @@ class TestSearchHealthEndpoint:
     @pytest.mark.asyncio
     async def test_search_health_success(self, app_with_auth: FastAPI) -> None:
         """Test search service health check."""
-        from bff_service.services.search_client import SearchServiceClient
 
         mock_response = {
             "status": "healthy",

@@ -92,6 +92,7 @@ def consumer(stream: str, log_level: str) -> None:
         bff-service consumer --stream S_EVT --log-level DEBUG
     """
     import logging
+
     from nats import connect as nats_connect
     from structlog import configure, stdlib_logger
 

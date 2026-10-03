@@ -1,15 +1,14 @@
 """Tests for library proxy routes."""
 
 from collections.abc import Generator
-from datetime import timezone
-from unittest.mock import AsyncMock, MagicMock, patch
-import uuid
+from datetime import UTC
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
+from bff_service.api.dependencies import get_current_user
 from bff_service.main import create_app
-from bff_service.api.dependencies import CurrentUser, get_current_user
 
 
 @pytest.fixture
@@ -56,8 +55,8 @@ class TestLibraryProxyRoutes:
                     "is_foil": False,
                     "location_id": None,
                     "location_name": None,
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "created_at": datetime.now(UTC).isoformat(),
+                    "updated_at": datetime.now(UTC).isoformat(),
                 }
             ],
             "total": 150,
@@ -114,8 +113,8 @@ class TestLibraryProxyRoutes:
             "is_foil": False,
             "location_id": None,
             "location_name": None,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
         }
 
         with patch(
@@ -152,8 +151,8 @@ class TestLibraryProxyRoutes:
             "is_foil": False,
             "location_id": None,
             "location_name": None,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
         }
 
         with patch(
@@ -202,8 +201,8 @@ class TestLibraryProxyRoutes:
             "is_foil": False,
             "location_id": "loc-1",
             "location_name": "Binder 1",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
         }
 
         with patch(
@@ -229,7 +228,7 @@ class TestLibraryProxyRoutes:
     async def test_list_locations_success(self, client: TestClient) -> None:
         """Test listing library locations."""
         from datetime import datetime
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         mock_locations = [
             {
                 "id": "loc-1",
@@ -265,7 +264,7 @@ class TestLibraryProxyRoutes:
     async def test_create_location_success(self, client: TestClient) -> None:
         """Test creating a location."""
         from datetime import datetime
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         mock_location = {
             "id": "new-loc",
             "name": "Binder 1",

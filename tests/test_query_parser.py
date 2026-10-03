@@ -13,10 +13,10 @@ Cobertura:
 import pytest
 
 from bff_service.services.query_parser import (
-    QueryParser,
     ParsedQuery,
-    parse_search_query,
+    QueryParser,
     get_query_parser,
+    parse_search_query,
 )
 
 

@@ -15,10 +15,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from typing import Any, Union
 
 from fastapi import Request, Response, status
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 from structlog import get_logger
 
@@ -353,9 +351,8 @@ class RateLimitMiddleware:
         self._skip_paths.update({"/health", "/docs", "/redoc", "/openapi.json"})
 
         # Support both Redis and in-memory limiters
-        from typing import Union
 
-        self._limiter: Union[RateLimiter, MemoryRateLimiter, None] = None
+        self._limiter: RateLimiter | MemoryRateLimiter | None = None
 
         if self._enabled:
             try:

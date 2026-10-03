@@ -1,7 +1,6 @@
 """Tests for Aggregation service."""
 
 import asyncio
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -456,7 +455,7 @@ class TestGetDashboardData:
         service._library_client.list_items.return_value = {"items": [], "total": 0}
         service._library_client.list_locations.return_value = []
 
-        dashboard = await service.get_dashboard_data(
+        await service.get_dashboard_data(
             tenant_id=tenant_id,
             user_id=user_id,
             recent_items_limit=10,

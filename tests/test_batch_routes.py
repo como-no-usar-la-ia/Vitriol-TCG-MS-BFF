@@ -1,6 +1,5 @@
 """Tests for batch API routes."""
 
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -11,7 +10,6 @@ from fastapi.testclient import TestClient
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.batch import router as batch_router
 
-
 # ================================================================================
 # Fixtures
 # ================================================================================
@@ -20,8 +18,6 @@ from bff_service.api.routes.batch import router as batch_router
 @pytest.fixture
 def app_with_auth(mock_user: CurrentUser) -> FastAPI:
     """Create test app with batch routes and auth."""
-    from fastapi import Depends
-    from bff_service.api.dependencies import get_current_user
 
     app = FastAPI()
 
@@ -297,7 +293,7 @@ class TestBatchSchemas:
 
     def test_batch_request_schema(self) -> None:
         """Test BatchRequest schema validation."""
-        from bff_service.api.schemas.batch import BatchRequest, BatchOperation
+        from bff_service.api.schemas.batch import BatchOperation, BatchRequest
 
         operations = [
             BatchOperation(

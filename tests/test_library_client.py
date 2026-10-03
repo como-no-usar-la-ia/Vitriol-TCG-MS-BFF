@@ -1,15 +1,10 @@
 """Tests for Library Service client."""
 
-from collections.abc import Generator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from bff_service.services.library_client import LibraryServiceClient
-from bff_service.services.base_client import (
-    BadRequestError,
-    NotFoundError as ServiceNotFoundError,
-)
 
 
 @pytest.fixture
@@ -135,7 +130,7 @@ class TestLibraryServiceClient:
         with patch.object(
             library_client, "_request", new=AsyncMock(return_value=created_item)
         ) as mock_request:
-            result = await library_client.add_item(
+            await library_client.add_item(
                 catalog_card_id="scryfall-abc123",
                 quantity=4,
             )

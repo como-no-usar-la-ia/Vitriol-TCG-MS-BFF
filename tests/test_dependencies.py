@@ -1,22 +1,19 @@
 """Tests for FastAPI dependencies (get_current_user, require_admin, etc.)."""
 
-from datetime import UTC, datetime
-from uuid import UUID, uuid4
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import (
+    AdminUser,
+    AuthCurrentUser,
     CurrentUser,
     get_current_user,
     get_current_user_optional,
     require_admin,
-    AuthCurrentUser,
-    AdminUser,
 )
-
 
 # ================================================================================
 # CurrentUser Tests
@@ -379,8 +376,8 @@ class TestTypeAliases:
     def test_type_aliases_importable(self) -> None:
         """Test that type aliases can be imported."""
         from bff_service.api.dependencies import (
-            AuthCurrentUser,
             AdminUser,
+            AuthCurrentUser,
             CurrentUserOptional,
         )
 

@@ -1,18 +1,18 @@
 """Tests for NATS WebSocket broadcast consumer."""
 
+import asyncio
 import json
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from bff_service.nats.consumer import (
-    WebSocketBroadcastConsumer,
     CONSUMER_NAME,
-    STREAM,
     EVENT_SUBJECTS,
+    STREAM,
+    WebSocketBroadcastConsumer,
 )
-
 
 # ================================================================================
 # Fixtures
@@ -127,7 +127,7 @@ class TestConsumerLifecycle:
         await consumer.stop()
         try:
             await asyncio.wait_for(start_task, timeout=1.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             start_task.cancel()
 
         # Verify subscription was created
@@ -306,7 +306,3 @@ class TestConsumerMetrics:
         assert metrics["broadcasts_sent"] == 95
         assert metrics["is_running"] is False
         assert metrics["last_processed_at"] is not None
-
-
-# Import asyncio at module level for tests
-import asyncio

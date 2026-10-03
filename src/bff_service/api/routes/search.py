@@ -5,21 +5,20 @@ tenant/user context from JWT authentication.
 """
 
 import asyncio
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from structlog import get_logger
 
-from sqlalchemy import text
-
-from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.db import get_async_session
+from bff_service.services.library_client import LibraryServiceClient
+from bff_service.services.query_parser import ParsedQuery, parse_search_query
 from bff_service.services.search_client import SearchServiceClient
 from bff_service.services.vector_client import VectorServiceClient
-from bff_service.services.library_client import LibraryServiceClient
-from bff_service.services.query_parser import parse_search_query, ParsedQuery
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -651,7 +650,7 @@ async def search_semantic_global(
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Vector service unavailable: {str(e)}",
-            )
+            ) from e
 
         vector_items = vector_response.get("items", [])
 
@@ -837,7 +836,7 @@ async def search_hybrid(
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Search service unavailable: {str(e)}",
-            )
+            ) from e
 
         # 4. Process and normalize scores
         fulltext_items = fulltext_response.get("items", [])
@@ -984,7 +983,7 @@ def _apply_filter_boost(
     Boosts cartas que matchean tipo (+0.12) y rango de CMC (+0.08).
     Usa el campo cmc real del resultado en vez de contar símbolos de mana.
     """
-    for canonical, result in results.items():
+    for result in results.values():
         boost = 0.0
 
         # Card type match boost
@@ -1138,7 +1137,7 @@ async def search_my_collection(
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Vector service unavailable: {str(e)}",
-            )
+            ) from e
 
         vector_items = vector_response.get("items", [])
 

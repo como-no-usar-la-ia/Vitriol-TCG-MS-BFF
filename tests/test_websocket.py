@@ -2,11 +2,10 @@
 
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from fastapi import WebSocket, WebSocketDisconnect
-from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser
 from bff_service.api.websocket.manager import (
@@ -335,7 +334,7 @@ class TestConnectionManagerSend:
     @pytest.mark.asyncio
     async def test_broadcast_to_user(self, manager: ConnectionManager, mock_websocket: WebSocket, mock_user: CurrentUser) -> None:
         """Test broadcasting to user's connections."""
-        client = await manager.connect(mock_websocket, mock_user)
+        await manager.connect(mock_websocket, mock_user)
 
         count = await manager.broadcast_to_user(mock_user.user_id, {"type": "test"})
 
@@ -354,7 +353,7 @@ class TestConnectionManagerSend:
         ws2.send_text = AsyncMock()
 
         client1 = await manager.connect(ws1, mock_user)
-        client2 = await manager.connect(ws2, mock_user)
+        await manager.connect(ws2, mock_user)
 
         # Reset mocks after connect to ignore the welcome messages
         ws1.send_text.reset_mock()
@@ -574,7 +573,7 @@ class TestHandleMessage:
 
         # Connect both clients
         client1 = await manager.connect(ws1, mock_user)
-        client2 = await manager.connect(ws2, mock_user)
+        await manager.connect(ws2, mock_user)
 
         # Reset mocks to ignore welcome messages
         ws1.send_text.reset_mock()
@@ -618,7 +617,7 @@ class TestWebSocketHTTPRoutes:
     @pytest.fixture
     def app_with_ws_routes(self):
         """Create test app with WebSocket routes."""
-        from fastapi import Depends, FastAPI
+        from fastapi import FastAPI
 
         from bff_service.api.dependencies import get_current_user
         from bff_service.api.websocket.routes import router as ws_router
@@ -800,7 +799,7 @@ class TestConnectionManagerCleanup:
     async def test_cleanup_all_connections(self, manager: ConnectionManager, mock_user: CurrentUser) -> None:
         """Test cleaning up all connections."""
         # Create multiple connections
-        for i in range(3):
+        for _ in range(3):
             ws = MagicMock(spec=WebSocket)
             ws.accept = AsyncMock()
             ws.send_text = AsyncMock()

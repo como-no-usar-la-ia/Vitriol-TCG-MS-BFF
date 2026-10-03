@@ -13,10 +13,9 @@ import ipaddress
 import os
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from typing import Literal
 
 from structlog import get_logger
 
@@ -268,7 +267,6 @@ class RedisIPBlockStore:
         key = self._make_key(ip)
 
         # Store block data as hash
-        import json
 
         block_data = {
             "ip": ip,
@@ -358,7 +356,6 @@ class RedisIPBlockStore:
         Returns:
             List of BlockEntry for blocked IPs
         """
-        import json
 
         # Scan for block keys
         pattern = f"{self._key_prefix}*"

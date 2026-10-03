@@ -1,20 +1,18 @@
 """Tests for streaming functionality."""
 
-from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
+from bff_service.api.routes.library import router as library_router
 from bff_service.api.streaming import (
     stream_from_paginated,
     stream_ndjson,
     stream_sse,
 )
-from bff_service.api.routes.library import router as library_router
 
 
 # Helper to collect streaming response content
@@ -37,8 +35,6 @@ async def collect_streaming_response(response):
 @pytest.fixture
 def app_with_auth(mock_user: CurrentUser) -> FastAPI:
     """Create test app with library routes and auth."""
-    from fastapi import Depends
-    from bff_service.api.dependencies import get_current_user
 
     app = FastAPI()
 
@@ -284,7 +280,8 @@ class TestStreamLibraryItemsEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test streaming rejects invalid format parameter."""
-        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+        from httpx import ASGITransport
+        from httpx import AsyncClient as HttpxAsyncClient
 
         transport = ASGITransport(app=app_with_auth)
         async with HttpxAsyncClient(
@@ -301,7 +298,8 @@ class TestStreamLibraryItemsEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test streaming library items as NDJSON."""
-        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+        from httpx import ASGITransport
+        from httpx import AsyncClient as HttpxAsyncClient
 
         mock_client = AsyncMock()
 
@@ -351,7 +349,8 @@ class TestStreamLibraryItemsEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test streaming library items as SSE."""
-        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+        from httpx import ASGITransport
+        from httpx import AsyncClient as HttpxAsyncClient
 
         mock_client = AsyncMock()
 
@@ -393,7 +392,8 @@ class TestStreamLibraryItemsEndpoint:
         self, app_with_auth: FastAPI
     ) -> None:
         """Test streaming library items with filters."""
-        from httpx import ASGITransport, AsyncClient as HttpxAsyncClient
+        from httpx import ASGITransport
+        from httpx import AsyncClient as HttpxAsyncClient
 
         received_kwargs = {}
         mock_client = AsyncMock()
@@ -443,7 +443,7 @@ class TestStreamLibraryItemsEndpoint:
         """Test streaming with invalid format parameter."""
         # This test verifies that the schema validation works
         # by checking that invalid format values are rejected
-        from pydantic import ValidationError, BaseModel, Field
+        from pydantic import BaseModel, Field, ValidationError
 
         class TestFormat(BaseModel):
             format: str = Field(pattern="^(ndjson|sse)$")

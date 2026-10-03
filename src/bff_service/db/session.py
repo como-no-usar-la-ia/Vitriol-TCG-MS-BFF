@@ -1,7 +1,7 @@
 """Async database session management for BFF Service."""
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -77,7 +77,7 @@ async def close_db() -> None:
         try:
             # Add timeout to prevent hanging during dispose
             await asyncio.wait_for(_engine.dispose(), timeout=5.0)
-        except (asyncio.TimeoutError, Exception):
+        except (TimeoutError, Exception):
             # Log but don't raise - we're shutting down anyway
             pass
         _engine = None

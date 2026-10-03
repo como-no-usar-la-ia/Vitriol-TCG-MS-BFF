@@ -4,12 +4,11 @@ Proxies requests to the Catalog Service while propagating
 tenant/user context from JWT authentication.
 """
 
-from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from bff_service.api.dependencies import CurrentUser, AuthCurrentUser
+from bff_service.api.dependencies import AuthCurrentUser
 from bff_service.services.catalog_client import CatalogServiceClient
 
 router = APIRouter()

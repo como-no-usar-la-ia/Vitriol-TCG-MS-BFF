@@ -1,13 +1,12 @@
 """OpenTelemetry distributed tracing configuration."""
 
 import os
-from typing import Optional
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-from opentelemetry.sdk.resources import Resource, SERVICE_NAME, SERVICE_VERSION
+from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from structlog import get_logger
@@ -18,7 +17,7 @@ logger = get_logger(__name__)
 def init_tracing(
     service_name: str = "bff-service",
     service_version: str = "0.1.0",
-    tempo_endpoint: Optional[str] = None,
+    tempo_endpoint: str | None = None,
     environment: str = "development",
 ) -> None:
     """Initialize OpenTelemetry distributed tracing.

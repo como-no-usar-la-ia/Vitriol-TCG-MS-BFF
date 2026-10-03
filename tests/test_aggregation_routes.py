@@ -1,7 +1,5 @@
 """Tests for aggregation API routes (dashboard, search, etc.)."""
 
-from datetime import UTC, datetime
-from uuid import uuid4
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,7 +9,6 @@ from fastapi.testclient import TestClient
 from bff_service.api.dependencies import CurrentUser, get_current_user
 from bff_service.api.routes.aggregation import router as aggregation_router
 
-
 # ================================================================================
 # Fixtures
 # ================================================================================
@@ -20,8 +17,6 @@ from bff_service.api.routes.aggregation import router as aggregation_router
 @pytest.fixture
 def app_with_auth(mock_user: CurrentUser) -> FastAPI:
     """Create test app with aggregation routes and auth."""
-    from fastapi import Depends
-    from bff_service.api.dependencies import get_current_user
 
     app = FastAPI()
 
@@ -46,7 +41,7 @@ class TestDashboardEndpoint:
     @pytest.mark.asyncio
     async def test_get_dashboard_success(self, app_with_auth: FastAPI) -> None:
         """Test successful dashboard data retrieval."""
-        from bff_service.services.aggregation import AggregationService, AggregateDashboardData
+        from bff_service.services.aggregation import AggregateDashboardData
 
         # Mock aggregation service
         mock_dashboard_data = AggregateDashboardData(
@@ -81,7 +76,7 @@ class TestDashboardEndpoint:
     @pytest.mark.asyncio
     async def test_get_dashboard_custom_limits(self, app_with_auth: FastAPI) -> None:
         """Test dashboard with custom limit parameters."""
-        from bff_service.services.aggregation import AggregationService, AggregateDashboardData
+        from bff_service.services.aggregation import AggregateDashboardData
 
         mock_dashboard_data = AggregateDashboardData(
             stats={},
@@ -109,7 +104,7 @@ class TestDashboardEndpoint:
     @pytest.mark.asyncio
     async def test_get_dashboard_partial_failure(self, app_with_auth: FastAPI) -> None:
         """Test dashboard with partial service failures."""
-        from bff_service.services.aggregation import AggregationService, AggregateDashboardData
+        from bff_service.services.aggregation import AggregateDashboardData
 
         # Return partial data
         mock_dashboard_data = AggregateDashboardData(
@@ -145,7 +140,7 @@ class TestCardWithInventoryEndpoint:
     @pytest.mark.asyncio
     async def test_get_card_with_inventory_success(self, app_with_auth: FastAPI) -> None:
         """Test successful card with inventory retrieval."""
-        from bff_service.services.aggregation import AggregationService, CardWithInventory
+        from bff_service.services.aggregation import CardWithInventory
 
         mock_result = CardWithInventory(
             card={"id": "card1", "name": "Lightning Bolt", "mana_cost": "{R}"},
@@ -176,7 +171,7 @@ class TestCardWithInventoryEndpoint:
     @pytest.mark.asyncio
     async def test_get_card_with_inventory_not_found(self, app_with_auth: FastAPI) -> None:
         """Test card with inventory when card not found."""
-        from bff_service.services.aggregation import AggregationService, CardWithInventory
+        from bff_service.services.aggregation import CardWithInventory
 
         # Service returns empty CardWithInventory when card not found
         mock_result = CardWithInventory(
@@ -204,7 +199,7 @@ class TestCardWithInventoryEndpoint:
     @pytest.mark.asyncio
     async def test_get_card_with_inventory_no_inventory(self, app_with_auth: FastAPI) -> None:
         """Test card with inventory when user has no inventory."""
-        from bff_service.services.aggregation import AggregationService, CardWithInventory
+        from bff_service.services.aggregation import CardWithInventory
 
         mock_result = CardWithInventory(
             card={"id": "card1", "name": "Lightning Bolt"},
@@ -239,7 +234,7 @@ class TestSearchWithInventoryEndpoint:
     @pytest.mark.asyncio
     async def test_search_with_inventory_success(self, app_with_auth: FastAPI) -> None:
         """Test successful search with inventory."""
-        from bff_service.services.aggregation import AggregationService, SearchResultWithInventory
+        from bff_service.services.aggregation import SearchResultWithInventory
 
         mock_results = [
             SearchResultWithInventory(
@@ -270,7 +265,6 @@ class TestSearchWithInventoryEndpoint:
     @pytest.mark.asyncio
     async def test_search_with_inventory_no_results(self, app_with_auth: FastAPI) -> None:
         """Test search with inventory when no results found."""
-        from bff_service.services.aggregation import AggregationService
 
         with patch("bff_service.api.routes.aggregation.AggregationService") as MockService:
             mock_service = MagicMock()
@@ -290,7 +284,7 @@ class TestSearchWithInventoryEndpoint:
     @pytest.mark.asyncio
     async def test_search_with_inventory_custom_limit(self, app_with_auth: FastAPI) -> None:
         """Test search with custom limit parameter."""
-        from bff_service.services.aggregation import AggregationService, SearchResultWithInventory
+        from bff_service.services.aggregation import SearchResultWithInventory
 
         mock_results = [
             SearchResultWithInventory(
@@ -337,7 +331,6 @@ class TestAnalyzeCollectionEndpoint:
     @pytest.mark.asyncio
     async def test_analyze_collection_success(self, app_with_auth: FastAPI) -> None:
         """Test successful collection analysis."""
-        from bff_service.services.aggregation import AggregationService
 
         mock_analysis = {
             "cards": [
@@ -376,7 +369,6 @@ class TestAnalyzeCollectionEndpoint:
     @pytest.mark.asyncio
     async def test_analyze_collection_empty_list(self, app_with_auth: FastAPI) -> None:
         """Test collection analysis with empty card list."""
-        from bff_service.services.aggregation import AggregationService
 
         mock_analysis = {
             "cards": [],
@@ -402,7 +394,6 @@ class TestAnalyzeCollectionEndpoint:
     @pytest.mark.asyncio
     async def test_analyze_collection_card_not_found(self, app_with_auth: FastAPI) -> None:
         """Test collection analysis when some cards not found."""
-        from bff_service.services.aggregation import AggregationService
 
         mock_analysis = {
             "cards": [
@@ -435,7 +426,6 @@ class TestAnalyzeCollectionEndpoint:
     @pytest.mark.asyncio
     async def test_analyze_collection_max_cards(self, app_with_auth: FastAPI) -> None:
         """Test collection analysis with maximum allowed cards."""
-        from bff_service.services.aggregation import AggregationService
 
         mock_analysis = {
             "cards": [{"name": f"Card {i}", "catalog": None, "inventory": None, "price": None}
@@ -551,7 +541,11 @@ class TestResponseSchemas:
 
     def test_analyze_collection_response_schema(self) -> None:
         """Test AnalyzeCollectionResponse schema validation."""
-        from bff_service.api.routes.aggregation import AnalyzeCollectionResponse, AnalyzedCard, AnalysisSummary
+        from bff_service.api.routes.aggregation import (
+            AnalysisSummary,
+            AnalyzeCollectionResponse,
+            AnalyzedCard,
+        )
 
         response = AnalyzeCollectionResponse(
             cards=[

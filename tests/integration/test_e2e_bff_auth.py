@@ -7,7 +7,6 @@ including registration, login, token refresh, and protected endpoints.
 from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 
 
@@ -290,8 +289,6 @@ async def test_e2e_bff_auth_weak_password_rejected(
     3. Password without special char is rejected
     4. Too __REDACTADO_INTERNAL_API_SECRET__ password is rejected
     """
-    test_email = f"weak_pwd_{uuid4().hex[:8]}@test.com"
-
     # Test __REDACTADO_PASSWORD__ password (no uppercase, no number)
     weak_passwords = [
         "__REDACTADO_WEAK_PASSWORDS__",  # No uppercase, no number, no special char

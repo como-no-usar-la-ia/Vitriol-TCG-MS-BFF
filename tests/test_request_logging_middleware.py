@@ -10,7 +10,6 @@ from bff_service.api.middleware.request_logging import (
     _sanitize_user_agent,
 )
 
-
 # ================================================================================
 # _sanitize_query_string
 # ================================================================================

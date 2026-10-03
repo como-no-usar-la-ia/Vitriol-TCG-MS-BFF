@@ -1,8 +1,8 @@
 """Pytest configuration and fixtures for BFF Service tests."""
 
+import os
 from collections.abc import AsyncGenerator, Generator
 from unittest.mock import AsyncMock, MagicMock
-import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,7 +25,6 @@ def db_session():
             service = MyService(session=db_session)
             result = await service.my_method()
     """
-    from unittest.mock import AsyncMock, MagicMock
 
     class MockDBSession:
         """Mock database session that properly handles async calls."""

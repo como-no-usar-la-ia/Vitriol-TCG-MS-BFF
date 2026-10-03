@@ -13,8 +13,8 @@ Cobertura:
 
 import pytest
 
-from bff_service.services.query_parser import QueryParser, ParsedQuery, parse_search_query
 from bff_service.services.extractors.lairen import LairenQueryExtractor
+from bff_service.services.query_parser import QueryParser, parse_search_query
 
 
 @pytest.fixture

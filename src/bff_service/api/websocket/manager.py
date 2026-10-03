@@ -7,13 +7,12 @@ and handles connection lifecycle with proactive heartbeat and metrics.
 import asyncio
 import json
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket
 from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser

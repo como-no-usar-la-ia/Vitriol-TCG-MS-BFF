@@ -5,9 +5,8 @@ Provides utilities for streaming large datasets using NDJSON or SSE formats.
 
 import json
 from collections.abc import AsyncGenerator
-from typing import Any
 
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import StreamingResponse
 
 
 async def _ndjson_generator(

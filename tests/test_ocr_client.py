@@ -1,18 +1,16 @@
 """Tests for OCR Service client."""
 
-from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from httpx import HTTPStatusError, RequestError, TimeoutException
 
-from bff_service.services.ocr_client import OCRServiceClient
 from bff_service.services.base_client import (
     BadRequestError,
     ServiceTimeoutError,
     ServiceUnavailableError,
 )
+from bff_service.services.ocr_client import OCRServiceClient
 
 
 @pytest.fixture

@@ -1,7 +1,7 @@
 """Unit tests for BFF Library client Deck methods."""
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 

@@ -1,12 +1,10 @@
 """Health check endpoints for BFF Service."""
 
 import asyncio
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
 
 import httpx
-from fastapi import APIRouter, status
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from structlog import get_logger
 
@@ -176,7 +174,7 @@ async def _check_redis(redis_url: str, timeout: float = 2.0) -> ServiceHealth:
                 )
         finally:
             await client.close()
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return ServiceHealth(
             name="redis",
             status="unhealthy",

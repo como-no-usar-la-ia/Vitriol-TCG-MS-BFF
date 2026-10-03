@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from structlog import get_logger
 
 from bff_service.api.dependencies import CurrentUser, get_current_user
-from bff_service.api.websocket.manager import WSClient, get_connection_manager
+from bff_service.api.websocket.manager import ConnectionManager, WSClient, get_connection_manager
 from bff_service.config import get_settings
 from bff_service.security.jwt import get_jwt_service
 
@@ -100,7 +100,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 timeout=WS_AUTH_TIMEOUT,
             )
             auth_msg = json.loads(raw)
-        except (asyncio.TimeoutError, json.JSONDecodeError):
+        except (TimeoutError, json.JSONDecodeError):
             await websocket.close(code=1008, reason="Authentication required")
             return
 
@@ -148,7 +148,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
                 await handle_message(client, message, manager)
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # Connection timeout - send ping and continue
                 # If client doesn't respond, next receive will fail
                 try:

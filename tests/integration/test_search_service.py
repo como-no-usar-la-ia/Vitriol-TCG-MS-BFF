@@ -4,12 +4,9 @@ These tests verify that the BFF can correctly communicate with
 the real Search Service.
 """
 
-from uuid import UUID
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
-
 
 # ================================================================================
 # Search Tests

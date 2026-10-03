@@ -23,7 +23,6 @@ Raw ASGI implementation to support WebSocket connections.
 
 from typing import TYPE_CHECKING, Literal
 
-from fastapi import Request, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 if TYPE_CHECKING:

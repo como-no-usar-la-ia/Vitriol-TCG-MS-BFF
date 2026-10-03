@@ -8,7 +8,6 @@ import json
 import time
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 
 
@@ -187,11 +186,7 @@ async def test_e2e_bff_streaming_sse_with_retry(
 
     assert response.status_code == 200
 
-    text = response.text
-    lines = text.strip().split("\n")
-
-    # Check for SSE data lines (may be empty if user has no items)
-    has_data = any("data:" in line for line in lines)
+    # Puede no haber líneas "data:" si el usuario no tiene items.
     # Data is expected when test_library_item exists
     # But BFF user tenant may differ from library test tenant
 

@@ -1,18 +1,13 @@
 """Tests for Catalog Service client."""
 
-from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from httpx import HTTPStatusError, RequestError, TimeoutException
 
-from bff_service.services.catalog_client import CatalogServiceClient
 from bff_service.services.base_client import (
-    BadRequestError,
     NotFoundError as ServiceNotFoundError,
-    ServiceTimeoutError,
-    ServiceUnavailableError,
 )
+from bff_service.services.catalog_client import CatalogServiceClient
 
 
 @pytest.fixture

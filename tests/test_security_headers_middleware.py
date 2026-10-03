@@ -1,11 +1,9 @@
 """Tests for security headers middleware."""
 
-import pytest
 from fastapi.testclient import TestClient
 
 from bff_service.api.middleware.security_headers import (
     SecurityHeadersConfig,
-    SecurityHeadersMiddleware,
     get_default_security_config,
 )
 from bff_service.main import create_app
@@ -115,11 +113,8 @@ class TestSecurityHeadersMiddleware:
         # In tests, we're using HTTP by default, so HSTS should not be present
         # unless we use HTTPS
         assert "Strict-Transport-Security" not in response.headers
-
-        # Test with HTTPS
-        https_client = TestClient(app, base_url="https://testserver")
-        # The middleware checks request.url.scheme, but TestClient might not
-        # properly simulate HTTPS. The header might still be absent in tests.
+        # Nota: TestClient no simula HTTPS de forma confiable (request.url.scheme),
+        # por eso no se puede verificar HSTS aquí.
 
     def test_server_header_removed(self):
         """Test that Server header is removed."""

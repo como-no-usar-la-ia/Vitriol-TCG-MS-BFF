@@ -11,7 +11,7 @@ import time
 import unicodedata
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from thefuzz import fuzz
 

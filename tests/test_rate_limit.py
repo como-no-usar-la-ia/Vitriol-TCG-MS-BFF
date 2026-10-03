@@ -3,14 +3,12 @@
 from collections.abc import Generator
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
-from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
-from bff_service.main import create_app
-from bff_service.api.dependencies import CurrentUser
 from bff_service.api.middleware.rate_limit import MemoryRateLimiter, RateLimitResult
+from bff_service.main import create_app
 
 
 @pytest.fixture

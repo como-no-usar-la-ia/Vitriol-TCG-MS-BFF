@@ -18,9 +18,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from bff_service.services.extractors.base import GameQueryExtractor
-from bff_service.services.extractors.mtg import MTGQueryExtractor
 from bff_service.services.extractors.lairen import LairenQueryExtractor
-
+from bff_service.services.extractors.mtg import MTGQueryExtractor
 
 # Stop words a remover de la query semántica (compartido entre juegos)
 STOP_WORDS = frozenset({

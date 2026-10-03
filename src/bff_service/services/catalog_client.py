@@ -4,7 +4,6 @@ Provides HTTP client for communicating with the Catalog Service.
 Handles card search, catalog import, and card resolution operations.
 """
 
-from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +12,8 @@ from structlog import get_logger
 from bff_service.config import get_settings
 from bff_service.services.base_client import (
     BaseServiceClient,
+)
+from bff_service.services.base_client import (
     NotFoundError as ServiceNotFoundError,
 )
 

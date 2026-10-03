@@ -154,7 +154,7 @@ class AggregationService:
             return AggregationResult(
                 success=True, data=result, duration_ms=duration
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             duration = (datetime.now(UTC) - start).total_seconds() * 1000
             logger.warning(
                 "Aggregation timeout", operation=operation, duration_ms=duration
