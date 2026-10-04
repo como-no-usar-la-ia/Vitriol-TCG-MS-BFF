@@ -198,6 +198,36 @@ class TestBaseServiceClient:
 
         assert headers["X-Custom"] == "value"
 
+    def test_build_headers_incluye_x_internal_token(
+        self, base_client: BaseServiceClient
+    ) -> None:
+        """El shared secret configurado viaja como X-Internal-Token (VIT-88)."""
+        mock_settings = MagicMock()
+        mock_settings.internal_api_secret = "shared-secret"
+
+        with patch(
+            "bff_service.services.base_client.get_settings",
+            return_value=mock_settings,
+        ):
+            headers = base_client._build_headers()
+
+        assert headers["X-Internal-Token"] == "shared-secret"
+
+    def test_build_headers_omite_x_internal_token_si_vacio(
+        self, base_client: BaseServiceClient
+    ) -> None:
+        """Sin secret (modo dev) no se envía el header."""
+        mock_settings = MagicMock()
+        mock_settings.internal_api_secret = ""
+
+        with patch(
+            "bff_service.services.base_client.get_settings",
+            return_value=mock_settings,
+        ):
+            headers = base_client._build_headers()
+
+        assert "X-Internal-Token" not in headers
+
     # ========================================================================
     # HTTP Methods
     # ========================================================================

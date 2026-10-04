@@ -283,6 +283,16 @@ class Settings(BaseServiceSettings):
         description="Backoff multiplier for exponential retry delay",
     )
 
+    # Override del campo heredado de BaseServiceSettings: la convención del
+    # proyecto es inyectar el shared secret como INTERNAL_API_SECRET (sin
+    # prefijo) — ver docker-compose.services.yml. Sin override, pydantic solo
+    # buscaría BFF_INTERNAL_API_SECRET y las llamadas a downstream saldrían
+    # sin X-Internal-Token (VIT-88; mismo patrón que social_service/config.py).
+    internal_api_secret: str = Field(
+        default_factory=lambda: os.environ.get("INTERNAL_API_SECRET", ""),
+        description="Shared secret para auth inter-servicio (BFF → downstream). Vacío = skip (dev).",
+    )
+
     # Aggregation Service - reads from BFF_AGGREGATION_* env vars
     aggregation_timeout_seconds: float = Field(
         default_factory=lambda: float(os.environ.get("BFF_AGGREGATION_TIMEOUT_SECONDS", "5.0")),
