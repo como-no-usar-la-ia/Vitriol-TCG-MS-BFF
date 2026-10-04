@@ -9,8 +9,6 @@ from pydantic_settings import SettingsConfigDict
 
 from mtcg_common.config import BaseServiceSettings
 from mtcg_common.security.config_validator import (
-    SecurityValidator,
-    generate_secret_key,
     is_insecure_default,
 )
 
@@ -281,6 +279,16 @@ class Settings(BaseServiceSettings):
         description="Backoff multiplier for exponential retry delay",
     )
 
+    # Override del campo heredado de BaseServiceSettings: la convención del
+    # proyecto es inyectar el shared secret como INTERNAL_API_SECRET (sin
+    # prefijo) — ver docker-compose.services.yml. Sin override, pydantic solo
+    # buscaría BFF_INTERNAL_API_SECRET y las llamadas a downstream saldrían
+    # sin X-Internal-Token (VIT-88; mismo patrón que social_service/config.py).
+    internal_api_secret: str = Field(
+        default_factory=lambda: os.environ.get("INTERNAL_API_SECRET", ""),
+        description="Shared secret para auth inter-servicio (BFF → downstream). Vacío = skip (dev).",
+    )
+
     # Aggregation Service - reads from BFF_AGGREGATION_* env vars
     aggregation_timeout_seconds: float = Field(
         default_factory=lambda: float(os.environ.get("BFF_AGGREGATION_TIMEOUT_SECONDS", "5.0")),
@@ -326,7 +334,7 @@ class Settings(BaseServiceSettings):
                 raise ValueError(
                     "JWT_SECRET_KEY cannot use default value in production. "
                     "Set BFF_JWT_SECRET_KEY environment variable to a secure random value "
-                    f"(at least 32 characters). Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
+                    "(at least 32 characters). Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
                 )
             if len(v) < 32:
                 raise ValueError(
