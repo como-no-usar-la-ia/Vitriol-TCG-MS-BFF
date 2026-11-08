@@ -35,8 +35,9 @@ class OCRServiceClient(BaseServiceClient):
         self,
         image: str,
         *,
-        region: str = "top",
+        region: str = "auto",
         game: str | None = None,
+        card_quad: list[list[float]] | None = None,
         tenant_id: UUID | str | None = None,
         user_id: UUID | str | None = None,
     ) -> dict[str, Any]:
@@ -46,6 +47,9 @@ class OCRServiceClient(BaseServiceClient):
             image: Base64-encoded image data URL (data:image/jpeg;base64,...)
             region: Region to focus on ("top", "full", "auto")
             game: Game identifier ("mtg", "lairen", etc.) for game-specific parsing
+            card_quad: Contorno de la carta (4 puntos [x, y] en píxeles de la
+                imagen enviada) detectado on-device por el cliente; None si no
+                hay detección (clientes viejos o captura sin carta localizada)
             tenant_id: Tenant ID for multi-tenancy
             user_id: User ID for context
 
@@ -57,6 +61,7 @@ class OCRServiceClient(BaseServiceClient):
             - candidates: List of all text candidates
             - region_used: Region that was processed
             - image_dimensions: Original image dimensions
+            - card_detected: True si la carta fue localizada y recortada
 
         Raises:
             BadRequestError: Invalid image data
@@ -68,11 +73,14 @@ class OCRServiceClient(BaseServiceClient):
         }
         if game:
             json_data["game"] = game
+        if card_quad:
+            json_data["card_quad"] = card_quad
 
         logger.info(
             "Extracting text from image",
             region=region,
             game=game,
+            card_quad=card_quad is not None,
             image_length=len(image) if image else 0,
         )
 

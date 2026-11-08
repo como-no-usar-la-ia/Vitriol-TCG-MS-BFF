@@ -117,10 +117,11 @@ class TestOCRExtractEndpoint:
             )
 
             assert response.status_code == 200
-            # Verify default region "top" was used
+            # Verify default region "auto" was used (activa la detección
+            # de carta server-side; "top" la desactivaba)
             mock_client.extract_text.assert_called_once()
             call_kwargs = mock_client.extract_text.call_args.kwargs
-            assert call_kwargs["region"] == "top"
+            assert call_kwargs["region"] == "auto"
 
     @pytest.mark.asyncio
     async def test_extract_with_full_region(
@@ -1148,3 +1149,42 @@ class TestFuzzyMatchingAccentNormalization:
         _, score = _best_fuzzy_match("cancion del bosque", items, "printed_name_es")
 
         assert score == 100
+
+    @pytest.mark.asyncio
+    async def test_extract_with_card_quad(
+        self, app_with_auth: FastAPI, sample_image_base64: str
+    ) -> None:
+        """card_quad del cliente: se propaga al OCRServiceClient."""
+
+        mock_response = {
+            "text": "Lightning Bolt",
+            "confidence": 0.95,
+            "processing_time_ms": 500.0,
+            "candidates": [],
+            "region_used": "auto",
+            "card_detected": True,
+        }
+        card_quad = [[10.0, 20.0], [300.0, 20.0], [300.0, 420.0], [10.0, 420.0]]
+
+        with patch("bff_service.api.routes.ocr.OCRServiceClient") as MockClient:
+            mock_client = MagicMock()
+            mock_client.extract_text = AsyncMock(return_value=mock_response)
+            mock_client.close = AsyncMock()
+            MockClient.return_value = mock_client
+
+            client = TestClient(app_with_auth)
+            response = client.post(
+                "/api/v1/ocr/extract",
+                json={
+                    "image": sample_image_base64,
+                    "region": "auto",
+                    "card_quad": card_quad,
+                },
+            )
+
+            assert response.status_code == 200
+            mock_client.extract_text.assert_called_once()
+            call_kwargs = mock_client.extract_text.call_args.kwargs
+            assert call_kwargs["card_quad"] == card_quad
+            data = response.json()
+            assert data["card_detected"] is True

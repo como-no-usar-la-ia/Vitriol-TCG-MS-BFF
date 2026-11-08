@@ -190,3 +190,60 @@ class TestOCRServiceClient:
         ):
             with pytest.raises(ServiceUnavailableError):
                 await ocr_client.health_check()
+
+    # ========================================================================
+    # card_quad (contorno de carta detectado on-device)
+    # ========================================================================
+
+    @pytest.mark.asyncio
+    async def test_extract_text_propagates_card_quad(
+        self, ocr_client: OCRServiceClient, sample_image_base64: str
+    ) -> None:
+        """card_quad presente: viaja en el payload hacia el OCR."""
+        mock_response = {
+            "text": "Lightning Bolt",
+            "confidence": 0.95,
+            "processing_time_ms": 100.0,
+            "candidates": [],
+            "region_used": "auto",
+            "card_detected": True,
+        }
+        card_quad = [[10.0, 20.0], [300.0, 20.0], [300.0, 420.0], [10.0, 420.0]]
+
+        with patch.object(
+            ocr_client, "_request", new=AsyncMock(return_value=mock_response)
+        ) as mock_request:
+            result = await ocr_client.extract_text(
+                image=sample_image_base64,
+                region="auto",
+                card_quad=card_quad,
+            )
+
+            assert result["card_detected"] is True
+            call_kwargs = mock_request.call_args.kwargs
+            assert call_kwargs["json_data"]["card_quad"] == card_quad
+
+    @pytest.mark.asyncio
+    async def test_extract_text_omits_card_quad_when_none(
+        self, ocr_client: OCRServiceClient, sample_image_base64: str
+    ) -> None:
+        """Sin card_quad (cliente viejo): la key no aparece en el payload."""
+        mock_response = {
+            "text": "Lightning Bolt",
+            "confidence": 0.95,
+            "processing_time_ms": 100.0,
+            "candidates": [],
+            "region_used": "auto",
+        }
+
+        with patch.object(
+            ocr_client, "_request", new=AsyncMock(return_value=mock_response)
+        ) as mock_request:
+            await ocr_client.extract_text(
+                image=sample_image_base64,
+                region="auto",
+                card_quad=None,
+            )
+
+            call_kwargs = mock_request.call_args.kwargs
+            assert "card_quad" not in call_kwargs["json_data"]

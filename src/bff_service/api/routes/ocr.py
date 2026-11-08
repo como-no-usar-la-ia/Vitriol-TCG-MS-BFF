@@ -66,10 +66,14 @@ class OCRRequest(BaseModel):
 
     image: Annotated[str, Field(..., max_length=20_971_520, description="Base64 encoded image (data URL format)")]
     region: Literal["top", "full", "auto"] = Field(
-        "top",
+        "auto",
         description="Region of card to focus on (top=name, full=entire card, auto=detect)",
     )
     game: str | None = Field(None, description="Game identifier: 'mtg', 'lairen', etc.")
+    card_quad: list[list[float]] | None = Field(
+        None,
+        description="Contorno de la carta detectado on-device: 4 puntos [x, y] en píxeles de la imagen enviada",
+    )
 
 
 class OCRTextCandidate(BaseModel):
@@ -115,6 +119,10 @@ class OCRResponse(BaseModel):
     canonical_name: str | None = Field(
         None,
         description="Resolved English canonical name (only set for non-English cards when translations are available)",
+    )
+    card_detected: bool | None = Field(
+        None,
+        description="True si la carta fue localizada y recortada por el OCR (quad del cliente o detección propia)",
     )
 
 
@@ -542,6 +550,7 @@ async def extract_text(
             image=request.image,
             region=request.region,
             game=request.game,
+            card_quad=request.card_quad,
             tenant_id=user.tenant_id,
             user_id=user.user_id,
         )
